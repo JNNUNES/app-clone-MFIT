@@ -1,0 +1,58 @@
+feature,area,priority,original,clone,notes
+Cadastrar e editar aluno,alunos,must,yes,yes,fase 1
+Buscar aluno na lista,alunos,must,yes,yes,fase 1
+Arquivar e recuperar aluno,alunos,must,yes,yes,fase 1
+Criar rotina com varios treinos,prescricao,must,yes,yes,fase 1
+Definir series repeticoes carga e intervalo,prescricao,must,yes,yes,fase 1
+Reordenar e replicar series,prescricao,should,yes,yes,fase 1
+Combinar exercicios,prescricao,must,yes,yes,fase 1
+Copiar rotina ou modelo para aluno,prescricao,must,yes,yes,fase 1
+Buscar exercicio na biblioteca,exercicios,must,yes,yes,fase 1
+Criar exercicio proprio,exercicios,must,yes,yes,fase 1
+Favoritar exercicio,exercicios,should,yes,yes,fase 1
+Criar categorias e grupos musculares proprios,exercicios,could,yes,no,sem fase definida
+Midia propria no exercicio,exercicios,should,yes,no,fase 2 (precisa de armazenamento)
+Executar treino registrando carga e repeticoes,aluno,must,yes,yes,fase 1
+Cronometro de descanso,aluno,must,yes,yes,fase 1
+Feedback obrigatorio ao finalizar,aluno,must,yes,yes,fase 1
+Ver evolucao do treino,aluno,must,yes,yes,fase 1
+Ler e responder feedbacks,acompanhamento,must,yes,yes,fase 1
+Evolucao de cargas em grafico e tabela,acompanhamento,must,yes,yes,fase 1
+Relatorio de frequencia por periodo,acompanhamento,must,yes,yes,fase 1
+Calendario de frequencia,acompanhamento,should,yes,yes,fase 1 (semana e mes)
+Treino aerobico,prescricao,should,yes,no,sem fase definida
+Treinos extras,prescricao,could,yes,no,sem fase definida
+Modelos de treino prontos,prescricao,should,yes,partial,fase 1 (poucos exemplos proprios)
+Treino publicado nao muda o historico,prescricao,must,no,yes,acrescimo; fase 1
+Retomar treino interrompido,aluno,must,no,yes,acrescimo; fase 1
+Administracao de personais e vinculos,administracao,must,no,yes,acrescimo; fase 1
+Entrar com conta e recuperar senha,conta,must,yes,no,fase 2
+Link de cadastro de aluno,alunos,must,yes,no,fase 2
+Cancelar cadastro,conta,must,yes,no,fase 2
+Permissoes aplicadas no banco,conta,must,no,no,acrescimo; fase 2
+Anamnese PAR-Q padrao e personalizada,saude,must,yes,no,fase 3
+Avaliacao fisica por protocolo,saude,must,yes,no,fase 3
+Avaliacao fisica personalizada e online,saude,should,yes,no,fase 3
+Avaliacao neuromotora,saude,should,yes,no,fase 3
+Avaliacao postural com fotos,saude,should,yes,no,fase 3
+Plano de pagamento e recorrencia,financeiro,must,yes,no,fase 4
+Faturas do aluno,financeiro,must,yes,no,fase 4
+Registro de despesas,financeiro,should,yes,no,fase 4
+Bloquear aluno inadimplente,financeiro,should,yes,no,fase 4
+Pagamento por Pix boleto e cartao,financeiro,must,yes,no,fase 4 (gera custo)
+Lembrete de vencimento de fatura,financeiro,should,yes,no,fase 5
+Classificacao de engajamento,retencao,must,yes,no,fase 5
+Resumo do mes e graficos,retencao,should,yes,no,fase 5
+Notificacao na hora agendada e recorrente,comunicacao,must,yes,no,fase 5
+Agenda de aulas,comunicacao,should,yes,no,fase 5
+Anexar PDF e JPEG,comunicacao,should,yes,no,fase 5
+Pagina de vendas,crescimento,should,yes,no,fase 6
+Grupos de desafio,crescimento,should,yes,no,fase 6
+Prescricao de treino por IA,crescimento,could,yes,no,fase 6 (gera custo)
+Resumo de anamnese e textos por IA,crescimento,could,yes,no,fase 6 (gera custo)
+Posts prontos para redes sociais,crescimento,could,yes,no,sem fase definida
+Apps nas lojas,crescimento,should,yes,no,fase 6 (gera custo)
+Programa de pontos e cupons,crescimento,could,yes,skip,depende de acordos com lojas
+Cursos e conteudo exclusivo,crescimento,could,yes,skip,conteudo proprio do MFIT
+Carteira com guarda de dinheiro,financeiro,could,yes,skip,exige instituicao financeira
+Biblioteca de videos do MFIT,exercicios,should,yes,skip,conteudo licenciado deles

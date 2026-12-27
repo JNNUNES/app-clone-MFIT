@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prévia do design</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--c-bg);color:var(--c-text);font:var(--fw-base) var(--fs-base)/var(--lh-base) var(--font-sans)}
+main{max-width:var(--size-content);margin:auto;padding:var(--sp-5) var(--sp-4) var(--sp-8)}
+h1,h2,h3,p{margin:0}
+h1{font-size:var(--fs-xl);line-height:var(--lh-xl)}
+h2{font-size:var(--fs-lg);line-height:var(--lh-lg);margin:var(--sp-6) 0 var(--sp-4)}
+h3{font-size:var(--fs-base);font-weight:var(--fw-lg)}
+.m{color:var(--c-text-muted);font-size:var(--fs-sm);line-height:var(--lh-sm)}
+.linha{display:flex;gap:var(--sp-3);align-items:center;flex-wrap:wrap}
+.entre{justify-content:space-between;flex-wrap:nowrap}
+.pilha{display:grid;gap:var(--sp-3);align-content:start}
+:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
+.btn{min-height:var(--size-control);padding:0 var(--sp-4);border-radius:var(--r-md);border:1px solid transparent;font:600 var(--fs-sm)/1 var(--font-sans);cursor:pointer;transition:filter var(--motion)}
+.btn:hover:not(:disabled){filter:brightness(1.1)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.pri{background:var(--c-accent);color:var(--c-on-accent)}
+.sec{background:var(--c-surface-2);color:var(--c-text);border-color:var(--c-border-input)}
+.dis{background:none;color:var(--c-accent)}
+.per{background:var(--c-danger);color:var(--c-on-accent)}
+.cartao{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--r-lg);padding:var(--sp-4)}
+.campo{display:grid;align-content:start;gap:var(--sp-1);font-size:var(--fs-sm)}
+input{width:100%;min-width:0;height:var(--size-control);background:var(--c-surface-2);color:var(--c-text);border:1px solid var(--c-border-input);border-radius:var(--r-md);padding:0 var(--sp-3);font:inherit;font-size:var(--fs-base)}
+input[aria-invalid=true]{border-color:var(--c-danger)}
+.erro{color:var(--c-danger);font-size:var(--fs-sm)}
+.tag{display:inline-flex;gap:var(--sp-1);background:var(--c-surface-2);border-radius:var(--r-pill);padding:var(--sp-1) var(--sp-3);font:600 var(--fs-xs)/var(--lh-xs) var(--font-sans);white-space:nowrap}
+.cores{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:var(--sp-3)}
+.cor{height:var(--sp-7);border-radius:var(--r-md);border:1px solid var(--c-border)}
+.telas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--sp-5)}
+.tela{border:1px solid var(--c-border);border-radius:var(--r-lg);overflow:hidden;display:flex;flex-direction:column;min-height:660px}
+.corpo{padding:var(--sp-4);flex:1}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp-2)}
+.nums .cartao{padding:var(--sp-3)}
+.nums b{display:block;font-size:var(--fs-xl);line-height:var(--lh-xl)}
+.nav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border-top:1px solid var(--c-border);background:var(--c-surface)}
+.nav a{color:var(--c-text-muted);text-decoration:none;text-align:center;font-size:var(--fs-xs);line-height:var(--lh-xs);padding:var(--sp-3) 0;border-top:2px solid transparent}
+.nav a[aria-current]{color:var(--c-accent);border-color:var(--c-accent);font-weight:600}
+.nav svg{display:block;margin:0 auto var(--sp-1)}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.serie{display:grid;grid-template-columns:20px 1fr 1fr var(--size-control);gap:var(--sp-2);align-items:center}
+.ok{height:var(--size-control);border-radius:var(--r-md);border:1px solid var(--c-border-input);background:var(--c-surface-2);color:var(--c-text-muted);display:grid;place-items:center;cursor:pointer}
+.ok[aria-pressed=true]{background:var(--c-accent);border-color:var(--c-accent);color:var(--c-on-accent)}
+.barra{height:var(--sp-1);background:var(--c-surface-2);border-radius:var(--r-pill);overflow:hidden}
+.barra i{display:block;height:100%;width:65%;background:var(--c-accent)}
+.semana{display:grid;grid-template-columns:repeat(7,1fr);gap:var(--sp-1);text-align:center;font-size:var(--fs-xs);color:var(--c-text-muted)}
+.dia{display:grid;place-items:center;height:32px;margin-top:var(--sp-1);border-radius:var(--r-sm);background:var(--c-surface-2)}
+.dia.f{background:var(--c-accent);color:var(--c-on-accent)}
+.larg{width:100%}
+</style>
+</head>
+<body>
+<main>
+<h1>Prévia do design</h1>
+<p class="m">Amostra estática com dados fictícios. Não é o aplicativo.</p>
+
+<h2>Cores</h2>
+<div class="cores" id="cores"></div>
+
+<h2>Componentes</h2>
+<div class="pilha">
+  <div class="linha">
+    <button class="btn pri">Publicar rotina</button><button class="btn sec">Salvar rascunho</button>
+    <button class="btn dis">Copiar modelo</button><button class="btn per">Arquivar aluno</button>
+    <button class="btn pri" disabled>Desativado</button>
+  </div>
+  <div class="linha">
+    <span class="tag" style="color:var(--c-success)">✓ Treinou hoje</span>
+    <span class="tag" style="color:var(--c-warning)">! Sem rotina</span>
+    <span class="tag" style="color:var(--c-urgent)">▲ 8 dias parado</span>
+    <span class="tag" style="color:var(--c-danger)">× Falha ao salvar</span>
+    <span class="tag" style="color:var(--c-info)">i Rascunho</span>
+  </div>
+  <div class="telas">
+    <label class="campo">Nome do aluno<input value="Aluna Exemplo"></label>
+    <div class="campo"><label for="em">E-mail</label><input id="em" value="aluna.exemplo" aria-invalid="true" aria-describedby="em-erro"><span class="erro" id="em-erro">× Falta o @ no e-mail.</span></div>
+  </div>
+</div>
+
+<h2>Telas</h2>
+<div class="telas">
+  <section class="tela" aria-label="Início do personal">
+    <div class="corpo pilha">
+      <div><p class="m">Personal</p><h3 style="font-size:var(--fs-lg)">Bom dia, Exemplo</h3></div>
+      <div class="nums">
+        <div class="cartao"><b>12</b><span class="m">alunos ativos</span></div>
+        <div class="cartao"><b>31</b><span class="m">treinos na semana</span></div>
+        <div class="cartao"><b>4</b><span class="m">sem resposta</span></div>
+      </div>
+      <button class="btn pri larg">Adicionar aluno</button>
+      <h3>Precisam de atenção</h3>
+      <div class="cartao linha entre"><div><h3>Aluno Um</h3><p class="m">Último treino há 8 dias</p></div><span class="tag" style="color:var(--c-urgent)">▲ Parado</span></div>
+      <div class="cartao linha entre"><div><h3>Aluna Dois</h3><p class="m">Cadastro de ontem</p></div><span class="tag" style="color:var(--c-warning)">! Sem rotina</span></div>
+      <div class="cartao"><div class="linha entre"><h3>Aluna Três</h3><span class="m">esforço 4 de 5</span></div><p class="m">"Senti o ombro na última série."</p><button class="btn dis" style="padding:0">Responder</button></div>
+    </div>
+    <nav class="nav" aria-label="Personal"><a href="#" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10H3z"/></svg>Início</a><a href="#"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Alunos</a><a href="#"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 9v6M7 6v12M17 6v12M21 9v6M7 12h10"/></svg>Treinos</a><a href="#"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4z"/></svg>Feedbacks</a><a href="#"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Mais</a></nav>
+  </section>
+
+  <section class="tela" aria-label="Treino do aluno">
+    <div class="corpo pilha">
+      <div class="linha entre"><div><p class="m">Treino A · exercício 2 de 6</p><h3 style="font-size:var(--fs-lg)">Supino reto</h3></div><button class="btn dis">Sair</button></div>
+      <p class="m">3 séries de 8 a 12 · descanso de 60 s</p>
+      <div class="cartao"><p class="m">Do seu personal</p><p>Desça a barra controlando.</p></div>
+      <div class="serie m" aria-hidden="true"><span></span><span>Carga (kg)</span><span>Repetições</span><span>Feita</span></div>
+      <div class="serie"><span>1</span><input inputmode="decimal" value="40" aria-label="Carga da série 1"><input inputmode="numeric" value="12" aria-label="Repetições da série 1"><button class="ok" aria-pressed="true" aria-label="Série 1 feita"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button></div>
+      <div class="serie"><span>2</span><input inputmode="decimal" value="40" aria-label="Carga da série 2"><input inputmode="numeric" value="10" aria-label="Repetições da série 2"><button class="ok" aria-pressed="true" aria-label="Série 2 feita"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button></div>
+      <div class="serie"><span>3</span><input inputmode="decimal" value="40" aria-label="Carga da série 3"><input inputmode="numeric" aria-label="Repetições da série 3"><button class="ok" aria-pressed="false" aria-label="Série 3 feita"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button></div>
+      <div class="cartao pilha"><div class="linha entre"><div><p class="m">Descanso</p><b style="font-size:var(--fs-xl);line-height:var(--lh-xl)">00:39</b></div><div class="linha entre"><button class="btn sec">+15 s</button><button class="btn dis">Pular</button></div></div><div class="barra"><i></i></div></div>
+    </div>
+    <div class="linha entre" style="padding:var(--sp-4);border-top:1px solid var(--c-border)"><button class="btn sec larg">Anterior</button><button class="btn pri larg">Próximo</button></div>
+  </section>
+
+  <section class="tela" aria-label="Evolução do aluno">
+    <div class="corpo pilha">
+      <h3 style="font-size:var(--fs-lg)">Evolução</h3>
+      <div class="cartao"><p class="m">Esta semana · 3 treinos</p><div class="semana" id="semana"></div></div>
+      <div class="cartao pilha"><div><h3>Supino reto</h3><p class="m">Maior carga por treino, em kg</p></div>
+        <svg viewBox="0 0 280 130" role="img" aria-label="Carga subiu de 30 para 40 kg em cinco treinos" style="color:var(--c-accent);width:100%"><path d="M30 110H270M30 72H270" style="stroke:var(--c-border);stroke-width:1"/><path d="M40 110L95 91L150 91L205 54L260 35"/><g style="fill:var(--c-accent)"><circle cx="40" cy="110" r="3"/><circle cx="95" cy="91" r="3"/><circle cx="150" cy="91" r="3"/><circle cx="205" cy="54" r="3"/><circle cx="260" cy="35" r="3"/></g><g style="fill:var(--c-text-muted);stroke:none;font-size:11px"><text x="6" y="114">30</text><text x="6" y="76">35</text><text x="250" y="24" style="fill:var(--c-text)">40</text></g></svg>
+        <button class="btn dis" style="padding:0;justify-self:start">Ver em tabela</button></div>
+      <div class="cartao"><p class="m">Resposta do personal</p><p>Reduza 5 kg no próximo treino e me avise.</p></div>
+    </div>
+    <nav class="nav" aria-label="Aluno"><a href="#"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10H3z"/></svg>Início</a><a href="#"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 9v6M7 6v12M17 6v12M21 9v6M7 12h10"/></svg>Treino</a><a href="#" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 20h18M5 15l5-5 4 3 6-8"/></svg>Evolução</a></nav>
+  </section>
+</div>
+</main>
+<script>
+const nomes={bg:'Fundo',surface:'Cartões','surface-2':'Superfície 2',border:'Separadores','border-input':'Borda de campo',text:'Texto','text-muted':'Texto secundário',accent:'Destaque','on-accent':'Texto no destaque',success:'Sucesso',warning:'Atenção',urgent:'Urgência',danger:'Erro',info:'Informação'};
+const css=getComputedStyle(document.documentElement);
+document.getElementById('cores').innerHTML=Object.entries(nomes).map(([k,n])=>`<div><div class="cor" style="background:var(--c-${k})"></div><p class="m">${n}<br>${css.getPropertyValue('--c-'+k).trim()}</p></div>`).join('');
+document.getElementById('semana').innerHTML=['S','T','Q','Q','S','S','D'].map((d,i)=>{const f=[0,2,4].includes(i);return `<div>${d}<span class="dia${f?' f':''}">${f?'✓':''}</span></div>`}).join('');
+document.querySelectorAll('.ok').forEach(b=>b.onclick=()=>b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true'));
+document.querySelectorAll('a[href="#"]').forEach(a=>a.onclick=e=>e.preventDefault());
+</script>
+</body>
+</html>
