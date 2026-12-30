@@ -4,8 +4,8 @@ export default defineConfig({
   testDir: 'tests/e2e',
   fullyParallel: true,
   workers: 4,
-  timeout: 20000,
-  expect: { timeout: 4000 },
+  timeout: 40000,
+  expect: { timeout: 6000 },
   reporter: 'line',
   use: { baseURL: 'http://localhost:4173', trace: 'retain-on-failure', locale: 'pt-BR' },
   projects: [

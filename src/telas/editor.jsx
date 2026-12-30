@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as d from '../dados.js'
 import { normalizarBlocos, novoId } from '../regras.js'
-import { Campo, CampoNumero, Carregar, Confirmar, Dialogo, Icone, Tela, useDados, useExecutar, Vazio } from '../ui.jsx'
+import { Campo, CampoNumero, Carregar, Confirmar, Dialogo, Icone, Tag, Tela, useDados, useExecutar, Vazio } from '../ui.jsx'
 import { ListaExercicios } from './exercicios.jsx'
 import { SituacaoRotina } from './personal.jsx'
 
@@ -10,10 +10,10 @@ const LETRAS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 export function Editor({ id }) {
   const estado = useDados(() => d.obterRotina(id), [id])
   if (!estado.dados) return <Tela titulo="Rotina" voltar="#/treinos"><Carregar de={estado}>{() => null}</Carregar></Tela>
-  return <Formulario inicial={estado.dados} />
+  return <Formulario key={estado.dados.revisao} inicial={estado.dados} recarregar={estado.recarregar} />
 }
 
-function Formulario({ inicial }) {
+function Formulario({ inicial, recarregar }) {
   const executar = useExecutar()
   const [rotina, setRotina] = useState(inicial)
   const [remover, setRemover] = useState(null)
@@ -26,14 +26,59 @@ function Formulario({ inicial }) {
     for (const t of nova.treinos) t.itens = normalizarBlocos(t.itens)
     nova.alterada = !modelo
     setRotina(nova)
-    executar(() => d.salvarRascunho(nova))
+    executar(() => {}) // tira da frente o aviso que esta mudança pode estar corrigindo
+    salvar(nova)
   }
-  const publicar = async () => { const ok = await executar(() => d.publicarRotina(rotina.id), 'Rotina publicada. O aluno já pode treinar.'); if (ok) setRotina(ok[0]) }
+
+  // Um salvamento por vez, sempre com o texto mais novo: rede lenta não embaralha a ordem.
+  const [situacao, setSituacao] = useState('salvo') // salvo | salvando | falhou | conflito
+  const gravacao = useRef({ revisao: inicial.revisao, proxima: null, emCurso: null })
+  const gravar = async () => {
+    const g = gravacao.current
+    setSituacao('salvando')
+    while (g.proxima) {
+      const nova = g.proxima
+      g.proxima = null
+      try { g.revisao = (await d.salvarRascunho({ ...nova, revisao: g.revisao })).revisao } catch (erro) {
+        g.proxima ??= nova // continua por salvar
+        g.parou = true
+        setSituacao(erro instanceof d.ErroConflito ? 'conflito' : 'falhou')
+        if (!(erro instanceof d.ErroConflito)) await executar(() => { throw erro })
+        return
+      }
+    }
+    g.parou = false
+    setSituacao('salvo')
+  }
+  const salvar = (nova) => {
+    const g = gravacao.current
+    if (nova) g.proxima = nova
+    g.emCurso ??= gravar().finally(() => { g.emCurso = null; if (g.proxima && !g.parou) salvar() })
+    return g.emCurso
+  }
+  useEffect(() => {
+    const avisar = (e) => { if (gravacao.current.proxima || gravacao.current.emCurso) e.preventDefault() }
+    addEventListener('beforeunload', avisar)
+    return () => removeEventListener('beforeunload', avisar)
+  }, [])
+
+  const publicar = async () => {
+    const g = gravacao.current
+    if (g.proxima || g.emCurso) await salvar()
+    if (g.proxima) return // o aviso de falha já está na tela
+    const ok = await executar(() => d.publicarRotina({ ...rotina, revisao: g.revisao }).catch((erro) => {
+      if (erro instanceof d.ErroConflito) setSituacao('conflito')
+      throw erro
+    }), 'Rotina publicada. O aluno já pode treinar.')
+    if (ok) { g.revisao = ok[0].revisao; setRotina(ok[0]) }
+  }
 
   return (
     <Tela titulo={modelo ? 'Editar modelo' : 'Editar rotina'} voltar={modelo ? '#/treinos' : `#/alunos/${rotina.alunoId}`} acoes={<SituacaoRotina rotina={rotina} />}>
       <Campo rotulo={modelo ? 'Nome do modelo' : 'Nome da rotina'} value={rotina.nome} maxLength={80} onChange={(e) => mudar((r) => { r.nome = e.target.value })} />
       <p className="m">{modelo ? 'As mudanças são salvas sozinhas.' : 'As mudanças são salvas sozinhas como rascunho. O aluno só vê depois de publicar.'}</p>
+      {situacao === 'conflito' && <div className="cartao pilha" role="alert"><Tag tipo="warning">Esta rotina mudou em outra aba ou aparelho</Tag><p>Para não apagar o que foi feito lá, suas últimas mudanças aqui não foram salvas.</p><button className="btn pri inicio" onClick={recarregar}>Ver a versão mais nova</button></div>}
+      {situacao === 'falhou' && <div className="cartao pilha" role="alert"><Tag tipo="warning">Mudanças ainda não salvas</Tag><p>Elas continuam nesta tela. Tente de novo antes de sair.</p><button className="btn pri inicio" onClick={() => salvar()}>Salvar agora</button></div>}
       {rotina.treinos.map((t, ti) => <TreinoEditavel key={t.id} treino={t} mudar={(f) => mudar((r) => f(r.treinos[ti]))} aoRemover={() => setRemover(t)} />)}
       <button className="btn sec" onClick={() => mudar((r) => r.treinos.push({ id: novoId(), nome: `Treino ${LETRAS[r.treinos.length] ?? r.treinos.length + 1}`, itens: [] }))}><Icone nome="mais" />Adicionar treino</button>
       {!modelo && <div className="pe"><button className="btn pri" onClick={publicar} disabled={!rotina.alterada && !rotina.arquivada}>{rotina.versao ? 'Publicar nova versão' : 'Publicar para o aluno'}</button></div>}

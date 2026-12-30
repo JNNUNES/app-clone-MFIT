@@ -133,6 +133,7 @@ dialog>.linha{margin-top:var(--sp-4)}
 .relogio{font-size:var(--fs-xl);line-height:var(--lh-xl);font-variant-numeric:tabular-nums}
 .pe{position:sticky;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--sp-3);background:var(--c-bg);border-top:1px solid var(--c-border);padding:var(--sp-3) 0}
 .estreita{max-width:640px}
+.centro{margin:0 auto}
 fieldset{border:0;padding:0;margin:0;min-width:0}
 legend{padding:0;margin-bottom:var(--sp-2);font-weight:600}
 .esforco{display:grid;gap:var(--sp-2)}

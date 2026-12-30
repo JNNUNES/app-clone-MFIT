@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ErroApp } from './dados.js'
+import { ErroApp, ErroConexao } from './erros.js'
 import { diaLocal, inicioDaSemana, lerNumero, somarDias } from './regras.js'
 
 export const NOME_APP = document.title
@@ -22,10 +22,13 @@ export const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`
 export function useDados(buscar, dependencias = []) {
   const [estado, setEstado] = useState({})
   const [vez, setVez] = useState(0)
+  const jaBuscou = useRef(false)
   useEffect(() => {
     let vivo = true
-    buscar().then((dados) => vivo && setEstado({ dados }), (erro) => vivo && setEstado({ erro }))
-    return () => { vivo = false }
+    // Depois da primeira vez, espera um instante: digitar uma busca não vira uma consulta por letra.
+    const t = setTimeout(() => buscar().then((dados) => vivo && setEstado({ dados }), (erro) => vivo && setEstado({ erro })), jaBuscou.current ? 150 : 0)
+    jaBuscou.current = true
+    return () => { vivo = false; clearTimeout(t) }
   }, [...dependencias, vez])
   return { ...estado, recarregar: useCallback(() => setVez((n) => n + 1), []) }
 }
@@ -37,7 +40,8 @@ const mensagemDe = (erro) => {
 }
 
 export function Carregar({ de, children }) {
-  if (de.erro) return <div className="cartao" role="alert"><p>{mensagemDe(de.erro)}</p><a className="link" href="#/">Voltar ao início</a></div>
+  if (de.erro) return <div className="cartao pilha inicio" role="alert"><p>{mensagemDe(de.erro)}</p>
+    {de.erro instanceof ErroConexao ? <button className="btn sec" onClick={de.recarregar}>Tentar de novo</button> : <a className="link" href="#/">Voltar ao início</a>}</div>
   if (de.dados === undefined) return <p className="m" role="status">Carregando…</p>
   return children(de.dados)
 }
@@ -60,13 +64,15 @@ export function ProvedorAvisos({ children }) {
     </Avisos.Provider>
   )
 }
+// "sucesso" pode ser um texto ou uma função do resultado.
 // Executa uma ação de dados; devolve [resultado] se deu certo e null se falhou, já avisando o usuário.
 export function useExecutar() {
   const avisar = useContext(Avisos)
   return useCallback(async (fazer, sucesso) => {
     try {
       const resultado = await fazer()
-      avisar(sucesso ? { texto: sucesso } : null)
+      const texto = typeof sucesso === 'function' ? sucesso(resultado) : sucesso
+      avisar(texto ? { texto } : null)
       return [resultado]
     } catch (erro) {
       avisar({ texto: mensagemDe(erro), erro: true })
@@ -154,28 +160,42 @@ export const Confirmar = ({ titulo, texto, acao, perigo, confirmar, fechar }) =>
   </Dialogo>
 )
 
-// Formulário em janela: o erro aparece dentro dela, porque um aviso ficaria atrás.
-export function DialogoForm({ titulo, salvar, fechar, children }) {
+// O erro aparece dentro do formulário: numa janela, um aviso ficaria atrás dela.
+export function Formulario({ botao = 'Salvar', perigo, enviar, children }) {
   const [erro, setErro] = useState('')
-  const enviar = async (e) => {
+  const [enviando, setEnviando] = useState(false)
+  const aoEnviar = async (e) => {
     e.preventDefault()
-    try { await salvar(Object.fromEntries(new FormData(e.target))) } catch (falha) { setErro(mensagemDe(falha)) }
+    if (enviando) return
+    setErro('')
+    setEnviando(true)
+    try { await enviar(Object.fromEntries(new FormData(e.target))) } catch (falha) { setErro(mensagemDe(falha)) }
+    setEnviando(false)
   }
   return (
-    <Dialogo titulo={titulo} fechar={fechar}>
-      <form className="pilha" onSubmit={enviar} noValidate>
-        {children}
-        {erro && <p className="erro" role="alert">× {erro}</p>}
-        <button className="btn pri">Salvar</button>
-      </form>
-    </Dialogo>
+    <form className="pilha" onSubmit={aoEnviar} noValidate>
+      {children}
+      {erro && <p className="erro" role="alert">× {erro}</p>}
+      <button className={`btn ${perigo ? 'per' : 'pri'}`} aria-disabled={enviando || undefined}>{enviando ? 'Aguarde…' : botao}</button>
+    </form>
   )
+}
+export const DialogoForm = ({ titulo, salvar, fechar, children }) => <Dialogo titulo={titulo} fechar={fechar}><Formulario enviar={salvar}>{children}</Formulario></Dialogo>
+
+export function CampoSenha({ rotulo = 'Senha', nova }) {
+  const [mostrar, setMostrar] = useState(false)
+  return <>
+    <Campo rotulo={rotulo} name="senha" type={mostrar ? 'text' : 'password'} autoComplete={nova ? 'new-password' : 'current-password'} />
+    {nova && <p className="m">Use 10 caracteres ou mais.</p>}
+    <label className="opcao"><input type="checkbox" checked={mostrar} onChange={(e) => setMostrar(e.target.checked)} />Mostrar senha</label>
+  </>
 }
 
 export const FormPessoa = ({ titulo, inicial, extra, salvar, fechar }) => (
   <DialogoForm titulo={titulo} fechar={fechar} salvar={(dados) => salvar({ id: inicial?.id, ...dados })}>
     <Campo rotulo="Nome" name="nome" defaultValue={inicial?.nome} maxLength={80} autoComplete="off" />
-    <Campo rotulo="E-mail" name="email" type="email" defaultValue={inicial?.email} autoComplete="off" />
+    {inicial?.conta?.ativa ? <p className="m">O e-mail {inicial.email} é o login da pessoa e não muda por aqui.</p>
+      : <Campo rotulo="E-mail" name="email" type="email" defaultValue={inicial?.email} autoComplete="off" />}
     {extra}
   </DialogoForm>
 )

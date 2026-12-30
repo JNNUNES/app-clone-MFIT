@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import * as d from '../dados.js'
+import { ContaDaPessoa } from './conta.jsx'
 import { Campo, Carregar, Confirmar, FormPessoa, Icone, Numero, Tag, Tela, useDados, useExecutar, Vazio } from '../ui.jsx'
 
 export function InicioAdmin() {
@@ -44,6 +45,7 @@ export function Pessoas({ soSemPersonal }) {
         {lista.length ? <ul className="colunas limpa">{lista.map((p) => (
           <li key={p.id} className="cartao pilha">
             <div className="linha entre"><div><h3>{p.nome}</h3><p className="m">{p.papel === 'personal' ? 'Personal' : 'Aluno'} · {p.email}</p></div>{p.ativo ? <Tag tipo="success">Ativo</Tag> : <Tag tipo="info">Inativo</Tag>}</div>
+            <ContaDaPessoa pessoa={p} aoGerar={estado.recarregar} />
             {p.papel === 'aluno' && <Campo como="select" rotulo={`Personal de ${p.nome}`} value={p.personalId ?? ''} onChange={(e) => agir(() => d.trocarVinculo(p.id, e.target.value), 'Personal atualizado.')}><Personais lista={personais} /></Campo>}
             <div className="linha"><button className="btn sec" onClick={() => setForm(p)}>Editar<span className="so-leitor"> {p.nome}</span></button>
               {p.ativo ? <button className="btn dis" onClick={() => setDesativar(p)}>Desativar<span className="so-leitor"> {p.nome}</span></button>

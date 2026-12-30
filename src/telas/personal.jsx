@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import * as d from '../dados.js'
-import { diaLocal, novoId, somarDias } from '../regras.js'
+import { diaLocal, evolucaoCarga, novoId, somarDias } from '../regras.js'
+import { ContaDaPessoa } from './conta.jsx'
 import { Calendario, Campo, Carregar, Confirmar, Dialogo, EvolucaoCarga, formatarDia, FormPessoa, Historico, Icone, Numero, plural, ResumoSessao, Tag, Tela, useDados, useExecutar, Vazio } from '../ui.jsx'
 
 const SituacaoAluno = ({ aluno }) => {
@@ -46,7 +47,7 @@ export function Alunos({ novo = false }) {
       <label className="opcao"><input type="checkbox" checked={arquivados} onChange={(e) => setArquivados(e.target.checked)} />Mostrar arquivados</label>
       <Carregar de={estado}>{(alunos) => (alunos.length ? <ul className="colunas limpa">{alunos.map((a) => <CartaoAluno key={a.id} aluno={a} />)}</ul>
         : <Vazio>{busca ? 'Nenhum aluno encontrado com essa busca.' : arquivados ? 'Nenhum aluno arquivado.' : 'Você ainda não tem alunos.'}</Vazio>)}</Carregar>
-      {criando && <FormPessoa titulo="Novo aluno" fechar={() => setCriando(false)} salvar={async (dados) => { const a = await d.salvarAluno(dados); location.hash = `#/alunos/${a.id}` }} />}
+      {criando && <FormPessoa titulo="Novo aluno" fechar={() => setCriando(false)} salvar={async (dados) => { const a = await d.salvarPessoa(dados); location.hash = `#/alunos/${a.id}` }} />}
     </Tela>
   )
 }
@@ -59,8 +60,8 @@ function Ficha({ id }) {
   const executar = useExecutar()
   const [aberto, setAberto] = useState(null)
   const estado = useDados(async () => {
-    const [aluno, rotinas, sessoes, cargas] = await Promise.all([d.obterAluno(id), d.listarRotinas(id), d.historico(id), d.evolucao(id)])
-    return { aluno, rotinas, sessoes, cargas }
+    const [aluno, rotinas, sessoes] = await Promise.all([d.obterAluno(id), d.listarRotinas(id), d.historico(id)])
+    return { aluno, rotinas, sessoes, cargas: evolucaoCarga(sessoes) }
   }, [id])
   const fechar = () => setAberto(null)
   const mudarAtivo = async (ativo, texto) => { if (await executar(() => d.definirAtivo(id, ativo), texto)) estado.recarregar() }
@@ -68,6 +69,7 @@ function Ficha({ id }) {
     <Tela titulo={estado.dados?.aluno.nome ?? 'Aluno'} voltar="#/alunos">
       <Carregar de={estado}>{({ aluno, rotinas, sessoes, cargas }) => <>
         <div className="linha"><SituacaoAluno aluno={aluno} /><span className="m">{aluno.email}</span></div>
+        <ContaDaPessoa pessoa={aluno} aoGerar={estado.recarregar} />
         <div className="linha">
           <button className="btn sec" onClick={() => setAberto('editar')}>Editar cadastro</button>
           {aluno.ativo ? <button className="btn dis" onClick={() => setAberto('arquivar')}>Arquivar</button>
@@ -86,7 +88,7 @@ function Ficha({ id }) {
         <div className="colunas"><Calendario dias={sessoes.map((s) => s.dia)} /><EvolucaoCarga exercicios={cargas} /></div>
         <h2>Treinos feitos</h2>
         <Historico sessoes={sessoes} />
-        {aberto === 'editar' && <FormPessoa titulo="Editar cadastro" inicial={aluno} fechar={fechar} salvar={async (dados) => { await d.salvarAluno(dados); fechar(); estado.recarregar() }} />}
+        {aberto === 'editar' && <FormPessoa titulo="Editar cadastro" inicial={aluno} fechar={fechar} salvar={async (dados) => { await d.salvarPessoa(dados); fechar(); estado.recarregar() }} />}
         {aberto === 'arquivar' && <Confirmar titulo="Arquivar aluno" acao="Arquivar" perigo fechar={fechar} confirmar={() => mudarAtivo(false, 'Aluno arquivado.')} texto={`${aluno.nome} deixa de entrar no app. O histórico fica guardado e volta se você recuperar o cadastro.`} />}
         {aberto === 'rotina' && <NovaRotina alunoId={id} fechar={fechar} />}
       </>}</Carregar>
@@ -157,11 +159,13 @@ function EscolherAluno({ modelo, fechar }) {
 
 export function Feedbacks() {
   const [pendentes, setPendentes] = useState(true)
-  const estado = useDados(() => d.listarFeedbacks({ pendentes }), [pendentes])
+  const [limite, setLimite] = useState(50)
+  const estado = useDados(() => d.listarFeedbacks({ pendentes, limite }), [pendentes, limite])
   return (
     <Tela titulo="Feedbacks">
       <label className="opcao"><input type="checkbox" checked={pendentes} onChange={(e) => setPendentes(e.target.checked)} />Só comentários sem resposta</label>
-      <Carregar de={estado}>{(lista) => (lista.length ? <ul className="colunas limpa">{lista.map((s) => <Feedback key={s.id} sessao={s} aoResponder={estado.recarregar} />)}</ul>
+      <Carregar de={estado}>{({ lista, mais }) => (lista.length ? <><ul className="colunas limpa">{lista.map((s) => <Feedback key={s.id} sessao={s} aoResponder={estado.recarregar} />)}</ul>
+        {mais && <button className="btn sec inicio" onClick={() => setLimite(limite + 50)}>Ver mais antigos</button>}</>
         : <Vazio>{pendentes ? 'Nenhum comentário esperando resposta.' : 'Os feedbacks aparecem quando um aluno finaliza um treino.'}</Vazio>)}</Carregar>
     </Tela>
   )
@@ -202,12 +206,12 @@ export function Frequencia() {
   )
 }
 
-export const Mais = ({ sair }) => (
+export const Mais = () => (
   <Tela titulo="Mais">
     <div className="pilha estreita">
       <a className="cartao" href="#/exercicios"><h2>Exercícios</h2><p className="m">Buscar, favoritar e criar os seus</p></a>
       <a className="cartao" href="#/frequencia"><h2>Frequência</h2><p className="m">Treinos de cada aluno no período</p></a>
-      <button className="btn sec" onClick={sair}>Trocar de usuário</button>
+      <a className="cartao" href="#/conta"><h2>Conta</h2><p className="m">Seus dados, sair e cancelar cadastro</p></a>
     </div>
   </Tela>
 )

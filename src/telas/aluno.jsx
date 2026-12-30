@@ -1,28 +1,52 @@
 import { useEffect, useRef, useState } from 'react'
 import * as d from '../dados.js'
-import { descansoApos, ESFORCOS, etapas, repeticoesPadrao } from '../regras.js'
-import { Calendario, Campo, CampoNumero, Carregar, Confirmar, EvolucaoCarga, formatarDia, formatarKg, Historico, Icone, plural, Tela, useDados, useExecutar, Vazio } from '../ui.jsx'
+import { descansoApos, ESFORCOS, etapas, evolucaoCarga, repeticoesPadrao } from '../regras.js'
+import { useFila } from './conta.jsx'
+import { Calendario, Campo, CampoNumero, Carregar, Confirmar, EvolucaoCarga, formatarDia, formatarKg, Historico, Icone, plural, Tag, Tela, useDados, useExecutar, Vazio } from '../ui.jsx'
 
 const textoDescanso = (s) => (s ? `descanso de ${s} s` : 'sem descanso')
 const alvos = (item) => { const a = [...new Set(item.series.map((s) => s.repeticoes))]; return a.length === 1 ? a[0] : a.join(', ') }
 
+// Aparece só quando algo não chegou ao servidor.
+function AvisoEnvio() {
+  const { pendentes, semConexao, recusa, sessao } = useFila()
+  const [apagar, setApagar] = useState(false)
+  if (!semConexao && !recusa) return null
+  const guardados = plural(pendentes, 'registro guardado', 'registros guardados')
+  const botao = <button className="btn sec" onClick={d.tentarEnviar}>Tentar de novo</button>
+  if (!recusa) return (
+    <div className="cartao pilha" role="status"><Tag tipo="warning">{sessao.fim ? 'Treino por enviar' : 'Sem conexão'}</Tag>
+      <p>{sessao.fim ? `${sessao.nome}, de ${formatarDia(sessao.dia)}, está guardado neste aparelho e será enviado quando a conexão voltar.` : `${guardados} neste aparelho. Pode continuar o treino.`}</p><div className="linha">{botao}</div></div>
+  )
+  return (
+    <div className="cartao pilha" role="alert"><Tag tipo="danger">Treino não enviado</Tag>
+      <p>{sessao.nome}, de {formatarDia(sessao.dia)}: {recusa} {guardados} neste aparelho.</p>
+      <div className="linha">{botao}<button className="btn dis" onClick={() => setApagar(true)}>Apagar cópia deste aparelho</button></div>
+      {apagar && <Confirmar titulo="Apagar cópia" acao="Apagar" perigo fechar={() => setApagar(false)} confirmar={() => { d.apagarCopia(); location.hash = '#/' }} texto="O que não foi enviado deste treino será perdido. Não dá para desfazer." />}
+    </div>
+  )
+}
+
 export function InicioAluno() {
   const executar = useExecutar()
-  const estado = useDados(d.inicioAluno)
+  const { pendentes } = useFila()
+  const estado = useDados(d.inicioAluno, [pendentes > 0]) // busca de novo quando a fila esvazia
   const [descartar, setDescartar] = useState(false)
   const comecar = async (id) => { const ok = await executar(() => d.iniciarSessao(id)); if (ok) location.hash = `#/treino/${ok[0].id}` }
   return (
     <Tela titulo="Início">
-      <Carregar de={estado}>{({ versao, proximo, emAndamento, dias, ultimaResposta }) => <>
+      <AvisoEnvio />
+      <Carregar de={estado}>{({ versao, proximo, emAndamento, dias, ultimaResposta, semConexao }) => <>
         {emAndamento ? (
           <section className="cartao pilha"><div><p className="m">Treino em andamento, de {formatarDia(emAndamento.dia)}</p><h2>{emAndamento.nomeTreino}</h2></div>
             <a className="btn pri" href={`#/treino/${emAndamento.id}`}>Continuar treino</a><button className="btn dis" onClick={() => setDescartar(true)}>Descartar</button></section>
         ) : proximo ? (
           <section className="cartao pilha"><div><p className="m">Próximo treino · {versao.nome}</p><h2>{proximo.nome}</h2></div>
             <p className="m">{proximo.itens.map((i) => i.nomeExercicio).join(', ')}</p><button className="btn pri" onClick={() => comecar(proximo.id)}>Começar treino</button></section>
-        ) : <Vazio>Seu personal ainda não publicou um treino. Assim que publicar, ele aparece aqui.</Vazio>}
+        ) : semConexao ? <Vazio>Sem conexão. Seus treinos aparecem aqui quando a internet voltar.</Vazio>
+          : <Vazio>Seu personal ainda não publicou um treino. Assim que publicar, ele aparece aqui.</Vazio>}
         <div className="colunas">
-          <Calendario dias={dias} />
+          {!semConexao && <Calendario dias={dias} />}
           {ultimaResposta && <section className="cartao pilha"><h2>Do seu personal</h2><p className="fala">{ultimaResposta.resposta}</p><p className="m">Sobre {ultimaResposta.nomeTreino}, de {formatarDia(ultimaResposta.dia)}</p></section>}
         </div>
         {!emAndamento && versao?.treinos.length > 1 && <section className="pilha"><h2>Outros treinos da rotina</h2>
@@ -75,8 +99,9 @@ function Execucao({ sessao }) {
   const rotulos = <div className="serie rotulos" aria-hidden="true"><span>Série</span><span>Carga (kg)</span><span>Repetições</span><span>Feita</span></div>
 
   return (
-    <div className="estreita" style={{ margin: '0 auto' }}>
+    <div className="estreita centro">
       <Tela titulo={sessao.nomeTreino} sobre={`Etapa ${atual + 1} de ${passos.length}`} acoes={<a className="btn dis" href="#/">Sair</a>}>
+        <AvisoEnvio />
         <nav className="passos" aria-label="Etapas do treino">{passos.map((p, i) => (
           <button key={p[0].id} className="btn sec" aria-current={i === atual ? 'step' : undefined} aria-label={`Etapa ${i + 1}: ${p.map((x) => x.nomeExercicio).join(' e ')}${completa(p) ? ', concluída' : ''}`} onClick={() => setAtual(i)}>{completa(p) ? <Icone nome="certo" /> : i + 1}</button>
         ))}</nav>
@@ -157,15 +182,21 @@ export function Finalizar({ id }) {
   const [esforco, setEsforco] = useState(null)
   const [comentario, setComentario] = useState('')
   const [erro, setErro] = useState(false)
+  const [enviando, setEnviando] = useState(false)
   if (estado.dados?.fim) return <JaFinalizado />
   const enviar = async (e) => {
     e.preventDefault()
     if (!esforco) return setErro(true)
-    if (await executar(() => d.finalizarSessao(id, { esforco, comentario }), 'Treino finalizado. Seu personal recebeu o feedback.')) location.hash = '#/evolucao'
+    if (enviando) return
+    setEnviando(true)
+    const ok = await executar(() => d.finalizarSessao(id, { esforco, comentario }), ({ enviado }) => enviado && 'Treino finalizado. Seu personal recebeu o feedback.')
+    setEnviando(false)
+    if (ok) location.hash = ok[0].enviado ? '#/evolucao' : '#/' // no início, um aviso explica o que falta enviar
   }
   return (
-    <div className="estreita" style={{ margin: '0 auto' }}>
+    <div className="estreita centro">
       <Tela titulo="Finalizar treino" voltar={`#/treino/${id}`}>
+        <AvisoEnvio />
         <Carregar de={estado}>{(s) => {
           const feitas = s.series.filter((x) => x.feita)
           const pendentes = s.series.length - feitas.length
@@ -178,7 +209,7 @@ export function Finalizar({ id }) {
               {erro && <p className="erro" id="erro-esforco" role="alert">× Escolha o esforço para finalizar.</p>}
             </fieldset>
             <Campo como="textarea" rotulo="Comentário para o personal (opcional)" value={comentario} maxLength={1000} onChange={(e) => setComentario(e.target.value)} />
-            <button className="btn pri">Enviar e finalizar</button>
+            <button className="btn pri" aria-disabled={enviando || undefined}>{enviando ? 'Enviando…' : 'Enviar e finalizar'}</button>
           </form>
         }}</Carregar>
       </Tela>
@@ -189,8 +220,8 @@ export function Finalizar({ id }) {
 export function Evolucao() {
   const estado = useDados(async () => {
     const { id } = await d.usuarioAtual()
-    const [sessoes, cargas] = await Promise.all([d.historico(id), d.evolucao(id)])
-    return { sessoes, cargas }
+    const sessoes = await d.historico(id)
+    return { sessoes, cargas: evolucaoCarga(sessoes) }
   })
   return (
     <Tela titulo="Evolução">

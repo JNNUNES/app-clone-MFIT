@@ -1,0 +1,44 @@
+// Banco local da fase 2. Só o que o app usa fica ligado.
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "meu-treino",
+  "api": { "enabled": true, "port": 54321, "schemas": ["public"], "extra_search_path": ["public", "extensions"], "max_rows": 1000 },
+  "db": {
+    "port": 54322,
+    "shadow_port": 54320,
+    "major_version": 17,
+    "migrations": { "enabled": true },
+    // As pessoas fictícias são criadas por scripts/banco.mjs, que só aceita o próprio computador.
+    "seed": { "enabled": false }
+  },
+  "local_smtp": { "enabled": true, "port": 54324 },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://localhost:5173",
+    "additional_redirect_urls": [],
+    "enable_signup": true,
+    "enable_anonymous_sign_ins": false,
+    "minimum_password_length": 10,
+    // Limites altos só para os testes locais. Na internet valem os padrões do Supabase.
+    "rate_limit": { "email_sent": 10000, "token_refresh": 10000, "sign_in_sign_ups": 10000, "token_verifications": 10000 },
+    "email": {
+      "enabled": true,
+      "enable_confirmations": true,
+      "max_frequency": "1s",
+      "otp_expiry": 3600,
+      "template": {
+        "confirmation": { "subject": "Confirme seu e-mail", "content_path": "./supabase/emails/confirmar.html" },
+        "recovery": { "subject": "Crie uma nova senha", "content_path": "./supabase/emails/recuperar.html" }
+      }
+    },
+    "hook": {
+      // Sem convite válido, nenhuma conta é criada.
+      "before_user_created": { "enabled": true, "uri": "pg-functions://postgres/privado/exigir_convite" }
+    }
+  },
+  "realtime": { "enabled": false },
+  "studio": { "enabled": false },
+  "storage": { "enabled": false },
+  "edge_runtime": { "enabled": false },
+  "analytics": { "enabled": false }
+}

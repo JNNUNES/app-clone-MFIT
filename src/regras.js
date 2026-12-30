@@ -6,20 +6,15 @@ export const ESFORCOS = ['Leve', 'Moderado', 'Firme', 'Intenso', 'Máximo']
 
 export const novoId = () => crypto.randomUUID()
 
-// ---- permissões (seção 4 do desenho; na fase 2 viram regras do banco)
-export function pode(vinculos, usuario, acao, alunoId) {
-  if (!usuario?.ativo) return false
-  const vinculado = usuario.papel === 'personal' &&
-    vinculos.some((v) => v.personalId === usuario.id && v.alunoId === alunoId && !v.fim)
-  const proprio = usuario.papel === 'aluno' && usuario.id === alunoId
-  switch (acao) {
-    case 'administrar': return usuario.papel === 'admin'
-    case 'registrar': return proprio
-    case 'prescrever': return vinculado
-    case 'verTreinos': return vinculado || proprio
-    case 'editarAluno': return vinculado || usuario.papel === 'admin'
-    default: return false
-  }
+// ---- conta
+export function situacaoConta({ conta, ativadaEm, conviteAte }, agora = new Date()) {
+  if (ativadaEm) return { ativa: true, tipo: 'success', texto: 'Conta ativa' }
+  if (conta) return { ativa: false, tipo: 'warning', texto: 'Falta confirmar o e-mail' }
+  if (!conviteAte) return { ativa: false, tipo: 'info', texto: 'Sem convite' }
+  const ate = new Date(conviteAte)
+  return ate > agora
+    ? { ativa: false, tipo: 'info', texto: `Convite até ${dois(ate.getDate())}/${dois(ate.getMonth() + 1)}` }
+    : { ativa: false, tipo: 'warning', texto: 'Convite vencido' }
 }
 
 // ---- treino
@@ -91,7 +86,6 @@ export const diasEntre = (de, ate) => (utc(ate) - utc(de)) / UM_DIA
 export const inicioDaSemana = (dia) => somarDias(dia, -((new Date(utc(dia)).getUTCDay() + 6) % 7))
 
 // ---- acompanhamento
-export const frequencia = (sessoes, de, ate) => sessoes.filter((s) => s.fim && s.dia >= de && s.dia <= ate).length
 
 export function evolucaoCarga(sessoes) {
   const porExercicio = new Map()

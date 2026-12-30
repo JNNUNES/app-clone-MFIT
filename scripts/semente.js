@@ -1,6 +1,6 @@
-// Dados fictícios da demonstração. As datas são relativas ao dia de hoje.
+// Pessoas e treinos fictícios. As datas são relativas ao dia de hoje.
 import { EXERCICIOS } from './exercicios.js'
-import { diaLocal } from './regras.js'
+import { diaLocal } from '../src/regras.js'
 
 const nomes = new Map(EXERCICIOS.map((e) => [e.id, e]))
 
@@ -22,7 +22,8 @@ const forca = () => [
   ] },
 ]
 
-export function semente(agora = new Date()) {
+// O sufixo separa um conjunto do outro: cada teste cria e apaga o seu.
+function conjunto(sufixo, agora = new Date()) {
   const quando = (diasAtras, hora = 8) => {
     const d = new Date(agora)
     d.setDate(d.getDate() - diasAtras)
@@ -30,7 +31,7 @@ export function semente(agora = new Date()) {
     return d
   }
   const iso = (dias, hora) => quando(dias, hora).toISOString()
-  const usuario = (id, nome, papel, dias, ativo = true) => ({ id, nome, email: `${id}@exemplo.test`, papel, ativo, criadoEm: iso(dias) })
+  const usuario = (id, nome, papel, dias, ativo = true) => ({ id, nome, email: `${id}${sufixo}@exemplo.test`, papel, ativo, criadoEm: iso(dias) })
   const vinculo = (personalId, alunoId, dias) => ({ id: `${personalId}-${alunoId}`, personalId, alunoId, inicio: iso(dias), fim: null })
 
   const rotinas = [
@@ -71,7 +72,6 @@ export function semente(agora = new Date()) {
       usuario('gestao', 'Gestão Exemplo', 'admin', 95),
     ],
     vinculos: [vinculo('paula', 'ana', 40), vinculo('paula', 'bruno', 38), vinculo('paula', 'caio', 1), vinculo('otavio', 'elis', 36)],
-    exercicios: EXERCICIOS,
     favoritos: [{ personalId: 'paula', exercicioId: 'agachamento-livre' }],
     rotinas,
     versoes,
@@ -86,4 +86,34 @@ export function semente(agora = new Date()) {
       sessao('elis', 1, 0, 0, 2, 'Tranquilo.'),
     ],
   }
+}
+
+export const SENHA_TESTE = 'treino-de-teste'
+const falhou = ({ data, error }) => { if (error) throw new Error(error.message); return data }
+
+// Usa a chave de serviço do banco local, que passa por cima das regras de acesso.
+export async function semear(servico, sufixo = '') {
+  const s = conjunto(sufixo)
+  const ids = {}
+  for (const x of [s.usuarios, s.rotinas, s.versoes, s.sessoes].flat()) ids[x.id] = crypto.randomUUID()
+  const gravar = async (tabela, linhas) => falhou(await servico.from(tabela).insert(linhas))
+  const codigos = new Map(s.usuarios.map((u) => [u.id, crypto.randomUUID()]))
+  const resumo = async (texto) => Buffer.from(await crypto.subtle.digest('SHA-256', Buffer.from(texto))).toString('hex')
+
+  falhou(await servico.from('exercicios').upsert(EXERCICIOS.map((e) => ({ id: e.id, nome: e.nome, grupo: e.grupo, equipamento: e.equipamento, instrucoes: e.instrucoes })), { ignoreDuplicates: true }))
+  await gravar('perfis', s.usuarios.map((u) => ({ id: ids[u.id], nome: u.nome, email: u.email, papel: u.papel, ativo: u.ativo, criado_em: u.criadoEm })))
+  await Promise.all([
+    gravar('convites', await Promise.all(s.usuarios.map(async (u) => ({ perfil_id: ids[u.id], resumo: await resumo(codigos.get(u.id)), validade: new Date(Date.now() + 3600000) })))),
+    gravar('vinculos', s.vinculos.map((v) => ({ personal_id: ids[v.personalId], aluno_id: ids[v.alunoId], inicio: v.inicio }))),
+    gravar('favoritos', s.favoritos.map((f) => ({ personal_id: ids[f.personalId], exercicio_id: f.exercicioId }))),
+    gravar('rotinas', s.rotinas.map((r) => ({ id: ids[r.id], personal_id: ids[r.personalId], aluno_id: ids[r.alunoId] ?? null, nome: r.nome, treinos: r.treinos }))),
+  ])
+  await gravar('versoes', s.versoes.map((v) => ({ id: ids[v.id], rotina_id: ids[v.rotinaId], aluno_id: ids[s.rotinas.find((r) => r.id === v.rotinaId).alunoId], numero: v.numero, nome: v.nome, treinos: v.treinos, publicada_em: v.publicadaEm })))
+  await gravar('sessoes', s.sessoes.map((x) => ({
+    id: ids[x.id], aluno_id: ids[x.alunoId], versao_id: ids[x.versaoId], treino_id: x.treinoId, nome_treino: x.nomeTreino, dia: x.dia, inicio: x.inicio, fim: x.fim,
+    series: x.series, esforco: x.esforco, comentario: x.comentario, resposta: x.resposta, respondida_em: x.respondidaEm,
+  })))
+  // Cada conta nasce pelo mesmo convite que uma pessoa de verdade usaria.
+  await Promise.all(s.usuarios.map(async (u) => falhou(await servico.auth.admin.createUser({ email: u.email, password: SENHA_TESTE, email_confirm: true, user_metadata: { convite: codigos.get(u.id) } }))))
+  return ids
 }

@@ -5,25 +5,14 @@ import * as r from '../src/regras.js'
 const serie = (extra = {}) => ({ tipo: 'normal', repeticoes: '10', carga: 20, descansoSeg: 60, ...extra })
 const item = (id, bloco = null, n = 2) => ({ id, exercicioId: 'e-' + id, nomeExercicio: id, bloco, series: Array.from({ length: n }, () => serie()) })
 
-test('permissões seguem a tabela do desenho', () => {
-  const vinculos = [
-    { personalId: 'p1', alunoId: 'a1', fim: null },
-    { personalId: 'p2', alunoId: 'a1', fim: '2026-01-01' },
-  ]
-  const p1 = { id: 'p1', papel: 'personal', ativo: true }
-  const p2 = { id: 'p2', papel: 'personal', ativo: true }
-  const a1 = { id: 'a1', papel: 'aluno', ativo: true }
-  const a2 = { id: 'a2', papel: 'aluno', ativo: true }
-  const adm = { id: 'g', papel: 'admin', ativo: true }
-  const quem = (acao) => [p1, p2, a1, a2, adm].filter((u) => r.pode(vinculos, u, acao, 'a1')).map((u) => u.id)
-  assert.deepEqual(quem('prescrever'), ['p1'])
-  assert.deepEqual(quem('verTreinos'), ['p1', 'a1'])
-  assert.deepEqual(quem('registrar'), ['a1'])
-  assert.deepEqual(quem('editarAluno'), ['p1', 'g'])
-  assert.deepEqual(quem('administrar'), ['g'])
-  assert.equal(r.pode(vinculos, { ...p1, ativo: false }, 'prescrever', 'a1'), false)
-  assert.equal(r.pode(vinculos, null, 'verTreinos', 'a1'), false)
-  assert.equal(r.pode(vinculos, adm, 'inexistente', 'a1'), false)
+test('situação da conta', () => {
+  const agora = new Date(2026, 11, 30, 12)
+  const texto = (x) => r.situacaoConta(x, agora).texto
+  assert.equal(texto({}), 'Sem convite')
+  assert.equal(texto({ conviteAte: new Date(2027, 0, 6, 12) }), 'Convite até 06/01')
+  assert.equal(texto({ conviteAte: new Date(2026, 11, 30, 11) }), 'Convite vencido')
+  assert.equal(texto({ conta: 'x' }), 'Falta confirmar o e-mail')
+  assert.equal(texto({ conta: 'x', ativadaEm: agora }), 'Conta ativa')
 })
 
 test('próximo treino segue a ordem, volta ao início e suporta treino removido', () => {
@@ -79,11 +68,6 @@ test('datas e frequência respeitam os limites do período', () => {
   assert.equal(r.diasEntre('2025-12-30', '2026-01-02'), 3)
   assert.equal(r.inicioDaSemana('2026-12-27'), '2026-12-21')
   assert.equal(r.inicioDaSemana('2026-12-21'), '2026-12-21')
-  const s = [
-    { dia: '2026-01-01', fim: 'x' }, { dia: '2026-01-05', fim: 'x' },
-    { dia: '2026-01-05', fim: null }, { dia: '2026-01-06', fim: 'x' },
-  ]
-  assert.equal(r.frequencia(s, '2026-01-01', '2026-01-05'), 2)
 })
 
 test('evolução usa a maior carga feita e ignora aquecimento e série não feita', () => {

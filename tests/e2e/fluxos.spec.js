@@ -1,36 +1,23 @@
-import { expect, test } from '@playwright/test'
+import { entrar, expect, menu, sair, semSobra, test } from './base.js'
+import { linkDoEmail } from '../apoio.js'
+import { SENHA_TESTE } from '../../scripts/semente.js'
 
-const entrar = async (page, nome) => {
-  await page.goto('/#/')
-  const trocar = page.getByRole('button', { name: 'Trocar de usuário' })
-  if (await page.getByRole('navigation', { name: 'Principal' }).isVisible().catch(() => false)) {
-    await page.goto(await page.getByRole('link', { name: 'Mais' }).isVisible() ? '/#/mais' : '/#/conta')
-    await trocar.click()
-  }
-  await page.getByRole('button', { name: nome }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
-}
-const menu = (page, nome) => page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: nome }).click()
-const semSobra = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-
-let erros
-test.beforeEach(({ page }) => {
-  erros = []
-  page.on('console', (m) => m.type() === 'error' && erros.push(m.text()))
-  page.on('pageerror', (e) => erros.push(e.message))
-})
-test.afterEach(() => { expect(erros).toEqual([]) })
-
-test('ciclo completo: prescrever, treinar, recarregar, finalizar e responder', async ({ page }) => {
-  await entrar(page, 'Paula Personal')
+test('ciclo completo: convidar, prescrever, treinar, recarregar, finalizar e responder', async ({ page, p, esperados }) => {
+  esperados.push(/status of 400/) // cadastro com e-mail inválido
+  await entrar(page, p.email('paula'))
   await page.getByRole('link', { name: 'Aluno', exact: true }).click()
   await page.getByLabel('Nome', { exact: true }).fill('Fábio Teste')
   await page.getByLabel('E-mail', { exact: true }).fill('fabio')
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'e-mail válido' })).toBeVisible()
-  await page.getByLabel('E-mail', { exact: true }).fill('fabio@exemplo.test')
+  await page.getByLabel('E-mail', { exact: true }).fill(p.email('fabio'))
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Fábio Teste' })).toBeVisible()
+  await expect(page.getByText('Sem convite')).toBeVisible()
+  await page.getByRole('button', { name: 'Copiar link de convite' }).click()
+  const convite = new URL(await page.getByLabel('Link de convite').inputValue())
+  await page.getByRole('button', { name: 'Fechar', exact: true }).click()
+  await expect(page.getByText(/Convite até/)).toBeVisible()
 
   // Prescreve do zero, com um exercício simples e dois combinados.
   await page.getByRole('button', { name: 'Rotina', exact: true }).click()
@@ -53,7 +40,17 @@ test('ciclo completo: prescrever, treinar, recarregar, finalizar e responder', a
   await expect(page.getByText('✓Publicada')).toBeVisible()
 
   // Aluno treina.
-  await entrar(page, 'Fábio Teste')
+  await sair(page)
+  await page.goto('/' + convite.hash)
+  await page.getByLabel('Senha', { exact: true }).fill('curta')
+  await page.getByRole('button', { name: 'Criar conta' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: '10 caracteres' })).toBeVisible()
+  await page.getByLabel('Senha', { exact: true }).fill(SENHA_TESTE)
+  await page.getByRole('button', { name: 'Criar conta' }).click()
+  await expect(page.getByText(/Enviamos um link para/)).toBeVisible()
+  await page.goto('/#/confirmar/' + await linkDoEmail(p.email('fabio'), 'confirmar'))
+  await page.getByRole('button', { name: 'Confirmar e entrar' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
   await page.getByRole('button', { name: 'Começar treino' }).click()
   await expect(page.getByLabel('Carga da série 1 de Leg press')).toHaveValue('52,5')
   await page.getByRole('button', { name: 'Série 1 de Leg press feita' }).click()
@@ -88,7 +85,7 @@ test('ciclo completo: prescrever, treinar, recarregar, finalizar e responder', a
   await expect(page.getByRole('img', { name: /Leg press/ })).toBeVisible()
 
   // Personal responde e ajusta; o aluno recebe.
-  await entrar(page, 'Paula Personal')
+  await entrar(page, p.email('paula'))
   await menu(page, 'Feedbacks')
   await expect(page.getByText('Joelho incomodou.')).toBeVisible()
   await page.getByLabel('Responder a Fábio Teste').fill('Vamos reduzir a carga.')
@@ -100,27 +97,27 @@ test('ciclo completo: prescrever, treinar, recarregar, finalizar e responder', a
   await page.getByLabel('Carga da série 1 de Leg press').fill('40')
   await expect(page.getByText('Falta publicar')).toBeVisible()
   await page.getByRole('button', { name: 'Publicar nova versão' }).click()
-  await entrar(page, 'Fábio Teste')
+  await entrar(page, p.email('fabio'))
   await expect(page.getByText('Vamos reduzir a carga.')).toBeVisible()
   await menu(page, 'Evolução')
   await page.getByText('Ver em tabela').click()
   await expect(page.getByRole('cell', { name: '55', exact: true })).toBeVisible()
 })
 
-test('modelo copiado para aluno', async ({ page }) => {
-  await entrar(page, 'Paula Personal')
+test('modelo copiado para aluno', async ({ page, p }) => {
+  await entrar(page, p.email('paula'))
   await menu(page, 'Treinos')
   await page.getByRole('button', { name: 'Copiar para aluno' }).click()
   await page.getByRole('button', { name: 'Caio Aluno' }).click()
   await expect(page.getByLabel('Nome da rotina')).toHaveValue('força A/B')
   await page.getByRole('button', { name: 'Publicar para o aluno' }).click()
-  await entrar(page, 'Caio Aluno')
+  await entrar(page, p.email('caio'))
   await expect(page.getByRole('button', { name: 'Começar treino' })).toBeVisible()
 })
 
-test('arquivar e recuperar aluno', async ({ page }) => {
-  await entrar(page, 'Paula Personal')
-  await page.goto('/#/alunos/bruno')
+test('arquivar e recuperar aluno', async ({ page, p }) => {
+  await entrar(page, p.email('paula'))
+  await page.goto(`/#/alunos/${p.ids['bruno']}`)
   await page.getByRole('button', { name: 'Arquivar' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Arquivar' }).click()
   await expect(page.getByRole('button', { name: 'Recuperar aluno' })).toBeVisible()
@@ -132,44 +129,47 @@ test('arquivar e recuperar aluno', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Arquivar' })).toBeVisible()
 })
 
-test('administração cadastra personal, distribui aluno e não vê treinos', async ({ page }) => {
-  await entrar(page, 'Gestão Exemplo')
+test('administração cadastra personal, distribui aluno e não vê treinos', async ({ page, p }) => {
+  await entrar(page, p.email('gestao'))
   await menu(page, 'Pessoas')
   await page.getByRole('button', { name: 'Pessoa', exact: true }).click()
   const form = page.getByRole('dialog')
   await form.getByLabel('Perfil').selectOption('personal')
   await form.getByLabel('Nome').fill('Nina Personal')
-  await form.getByLabel('E-mail').fill('nina@exemplo.test')
+  await form.getByLabel('E-mail').fill(p.email('nina'))
   await form.getByRole('button', { name: 'Salvar' }).click()
+  await page.getByLabel('Buscar por nome ou e-mail').fill(p.email('nina'))
   await expect(page.getByRole('heading', { name: 'Nina Personal' })).toBeVisible()
   await menu(page, 'Início')
   await page.getByRole('link', { name: 'Definir personal' }).click()
-  await page.getByLabel('Personal de Duda Aluna').selectOption({ label: 'Nina Personal' })
-  await expect(page.getByText('Todos os alunos ativos têm personal.')).toBeVisible()
-  await entrar(page, 'Nina Personal')
+  await page.getByLabel('Buscar por nome ou e-mail').fill(p.sufixo)
+  await expect(page.getByLabel(/^Personal de/)).toHaveCount(1) // a administração vê todos; aqui interessam os deste teste
+  await page.getByLabel('Personal de Duda Aluna').selectOption(p.ids.otavio)
+  await expect(page.getByText('Ninguém encontrado com esses filtros.')).toBeVisible()
+  await entrar(page, p.email('otavio'))
   await menu(page, 'Alunos')
   await expect(page.getByRole('link', { name: /Duda Aluna/ })).toBeVisible()
 })
 
-test('endereço de outra pessoa ou de outro perfil não abre', async ({ page }) => {
-  await entrar(page, 'Ana Aluna')
-  for (const rota of ['treino/s-bruno-8', 'treino/s-bruno-8/fim']) {
+test('endereço de outra pessoa ou de outro perfil não abre', async ({ page, p }) => {
+  await entrar(page, p.email('ana'))
+  for (const rota of [`treino/${p.ids['s-bruno-8']}`, `treino/${p.ids['s-bruno-8']}/fim`]) {
     await page.goto(`/#/${rota}`)
-    await expect(page.getByText('Você não tem acesso a esta informação.')).toBeVisible()
+    await expect(page.getByText('Você não tem acesso a esta informação, ou ela foi removida.')).toBeVisible()
   }
-  for (const rota of ['alunos/bruno', 'rotina/r-ana', 'pessoas', 'constructor']) {
+  for (const rota of [`alunos/${p.ids['bruno']}`, `rotina/${p.ids['r-ana']}`, 'pessoas', 'constructor']) {
     await page.goto(`/#/${rota}`)
     await expect(page.getByRole('heading', { name: 'Página não encontrada' })).toBeVisible()
   }
-  await entrar(page, 'Otávio Personal')
-  for (const rota of ['alunos/ana', 'rotina/r-ana', 'rotina/m-base']) {
+  await entrar(page, p.email('otavio'))
+  for (const rota of [`alunos/${p.ids['ana']}`, `rotina/${p.ids['r-ana']}`, `rotina/${p.ids['m-base']}`]) {
     await page.goto(`/#/${rota}`)
-    await expect(page.getByText('Você não tem acesso a esta informação.')).toBeVisible()
+    await expect(page.getByText('Você não tem acesso a esta informação, ou ela foi removida.')).toBeVisible()
   }
 })
 
-test('teclado: abrir e fechar janela devolve o foco', async ({ page }) => {
-  await entrar(page, 'Paula Personal')
+test('teclado: abrir e fechar janela devolve o foco', async ({ page, p }) => {
+  await entrar(page, p.email('paula'))
   await menu(page, 'Alunos')
   const botao = page.getByRole('button', { name: 'Aluno', exact: true })
   await botao.focus()
@@ -180,12 +180,12 @@ test('teclado: abrir e fechar janela devolve o foco', async ({ page }) => {
   await expect(botao).toBeFocused()
 })
 
-test('sem sobra lateral, com nomes longos, a 320 px e no tamanho do projeto', async ({ page }) => {
+test('sem sobra lateral, com nomes longos, a 320 px e no tamanho do projeto', async ({ page, p }) => {
   const largura = page.viewportSize().width
-  await entrar(page, 'Paula Personal')
+  await entrar(page, p.email('paula'))
   await page.goto('/#/alunos/novo')
   await page.getByLabel('Nome', { exact: true }).fill('Maximiliana'.repeat(7))
-  await page.getByLabel('E-mail', { exact: true }).fill('nome-muito-comprido-para-testar-quebra@exemplo.test')
+  await page.getByLabel('E-mail', { exact: true }).fill(p.email('nome-muito-comprido-para-testar-quebra'))
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('heading', { level: 1, name: /Maximiliana/ })).toBeVisible()
   const conferir = async (rotas) => {
@@ -199,27 +199,30 @@ test('sem sobra lateral, com nomes longos, a 320 px e no tamanho do projeto', as
       }
     }
   }
-  await conferir(['', 'alunos', 'alunos/ana', 'treinos', 'rotina/r-ana', 'exercicios', 'feedbacks', 'frequencia', 'mais'])
-  await entrar(page, 'Ana Aluna')
+  await conferir(['', 'alunos', `alunos/${p.ids['ana']}`, 'treinos', `rotina/${p.ids['r-ana']}`, 'exercicios', 'feedbacks', 'frequencia', 'mais', 'conta'])
+  await entrar(page, p.email('ana'))
   await page.getByRole('button', { name: 'Começar treino' }).click()
   await expect(page.getByText(/Etapa 1 de/)).toBeVisible()
   const treino = page.url().split('#/')[1]
   await conferir(['', 'evolucao', 'conta', treino, `${treino}/fim`])
-  await entrar(page, 'Gestão Exemplo')
+  await entrar(page, p.email('gestao'))
   await conferir(['', 'pessoas', 'pessoas/sem-personal', 'catalogo'])
+  await sair(page)
+  await conferir(['', 'esqueci', 'convite/x', 'confirmar/x', 'nova-senha/x'])
 })
 
-test('botão de publicar fica visível acima do menu, sem rolar', async ({ page }) => {
-  await entrar(page, 'Paula Personal')
-  await page.goto('/#/rotina/r-ana')
+test('botão de publicar fica visível acima do menu, sem rolar', async ({ page, p }) => {
+  await entrar(page, p.email('paula'))
+  await page.goto(`/#/rotina/${p.ids['r-ana']}`)
   const botao = page.getByRole('button', { name: 'Publicar nova versão' })
   await expect(botao).toBeVisible()
   const livre = await botao.evaluate((b) => { const r = b.getBoundingClientRect(); return [r.top + 4, r.bottom - 4].every((y) => b.contains(document.elementFromPoint(r.left + r.width / 2, y))) })
   expect(livre).toBe(true)
 })
 
-test('erro ao salvar exercício aparece dentro da janela', async ({ page }) => {
-  await entrar(page, 'Paula Personal')
+test('erro ao salvar exercício aparece dentro da janela', async ({ page, p, esperados }) => {
+  esperados.push(/status of 400/)
+  await entrar(page, p.email('paula'))
   await page.goto('/#/exercicios')
   await page.getByRole('button', { name: 'Exercício', exact: true }).click()
   const janela = page.getByRole('dialog')

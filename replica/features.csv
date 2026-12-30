@@ -11,7 +11,7 @@ Buscar exercicio na biblioteca,exercicios,must,yes,yes,fase 1
 Criar exercicio proprio,exercicios,must,yes,yes,fase 1
 Favoritar exercicio,exercicios,should,yes,yes,fase 1
 Criar categorias e grupos musculares proprios,exercicios,could,yes,no,sem fase definida
-Midia propria no exercicio,exercicios,should,yes,no,fase 2 (precisa de armazenamento)
+Midia propria no exercicio,exercicios,should,yes,no,fase 3 (precisa de armazenamento)
 Executar treino registrando carga e repeticoes,aluno,must,yes,yes,fase 1
 Cronometro de descanso,aluno,must,yes,yes,fase 1
 Feedback obrigatorio ao finalizar,aluno,must,yes,yes,fase 1
@@ -26,10 +26,10 @@ Modelos de treino prontos,prescricao,should,yes,partial,fase 1 (poucos exemplos 
 Treino publicado nao muda o historico,prescricao,must,no,yes,acrescimo; fase 1
 Retomar treino interrompido,aluno,must,no,yes,acrescimo; fase 1
 Administracao de personais e vinculos,administracao,must,no,yes,acrescimo; fase 1
-Entrar com conta e recuperar senha,conta,must,yes,no,fase 2
-Link de cadastro de aluno,alunos,must,yes,no,fase 2
-Cancelar cadastro,conta,must,yes,no,fase 2
-Permissoes aplicadas no banco,conta,must,no,no,acrescimo; fase 2
+Entrar com conta e recuperar senha,conta,must,yes,yes,fase 2 (local)
+Link de cadastro de aluno,alunos,must,yes,yes,fase 2 (local)
+Cancelar cadastro,conta,must,yes,yes,fase 2 (local)
+Permissoes aplicadas no banco,conta,must,no,yes,acrescimo; fase 2 (local)
 Anamnese PAR-Q padrao e personalizada,saude,must,yes,no,fase 3
 Avaliacao fisica por protocolo,saude,must,yes,no,fase 3
 Avaliacao fisica personalizada e online,saude,should,yes,no,fase 3

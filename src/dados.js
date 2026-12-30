@@ -1,386 +1,346 @@
-// Único ponto de acesso a dados. Na fase 1 usa o navegador; na fase 2, o banco.
-// As permissões aqui organizam as telas, mas não protegem os dados: eles ficam no próprio navegador.
+// Único ponto de acesso a dados. Quem decide o que cada pessoa alcança é o banco (supabase/migrations).
+import { createClient } from '@supabase/supabase-js'
+import { ErroApp, ErroConexao, ErroConflito } from './erros.js'
+import { criarFila } from './fila.js'
 import * as r from './regras.js'
-import { semente } from './semente.js'
 
-export const CHAVE = 'meu-treino:v1'
-const CHAVE_USUARIO = 'meu-treino:usuario'
-const COLECOES = ['usuarios', 'vinculos', 'exercicios', 'favoritos', 'rotinas', 'versoes', 'sessoes']
+export { ErroApp, ErroConexao, ErroConflito }
+const exige = (condicao, mensagem) => { if (!condicao) throw new ErroApp(mensagem) }
+const SEM_ACESSO = 'Você não tem acesso a esta informação, ou ela foi removida.'
+const INATIVO = 'Seu cadastro não está ativo. Fale com quem cadastrou você.'
 
-export class ErroApp extends Error {}
-const exige = (condicao, mensagem = 'Você não tem acesso a esta informação.') => { if (!condicao) throw new ErroApp(mensagem) }
+const env = import.meta.env ?? process.env // nos testes não há Vite
+if (!env.VITE_SUPABASE_URL) throw new Error('Banco não configurado. Rode: npm run banco')
+const banco = createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_PUBLISHABLE_KEY, {
+  auth: { detectSessionInUrl: false },
+  db: { retry: false }, // as telas já oferecem "Tentar de novo"; repetir em silêncio só atrasa o aviso
+  global: { fetch: (url, opcoes) => fetch(url, { ...opcoes, signal: opcoes?.signal ?? AbortSignal.timeout(15000) }) },
+})
 
-// shortcut: grava tudo a cada mudança, e com duas abas vale a última gravação; resolvido com o banco na fase 2.
-function gravar(db) {
-  try { localStorage.setItem(CHAVE, JSON.stringify(db)) } catch { throw new ErroApp('Não foi possível salvar neste navegador. Libere espaço e tente de novo.') }
-  return db
+// ---- chamadas
+const FORA_DO_AR = [0, 429, 502, 503, 504]
+async function pedir(consulta) {
+  const { data, error, status, count } = await consulta
+  if (!error) return count ?? data
+  if (FORA_DO_AR.includes(status)) throw new ErroConexao()
+  if (error.code === 'MT409') throw new ErroConflito(error.message)
+  if (error.code === 'MT403') { await perderAcesso(); throw new ErroApp(INATIVO) }
+  if (error.code === 'P0001') throw new ErroApp(error.message)
+  if (error.code === '22P02') throw new ErroApp(SEM_ACESSO) // endereço com um id que não existe
+  if (status === 401 || error.code === '42501') throw new ErroConexao('Sua sessão terminou. Entre de novo para continuar.')
+  throw Object.assign(new Error(error.message), { code: error.code })
 }
+const agir = (funcao, argumentos) => pedir(banco.rpc(funcao, argumentos))
 
-function ler() {
-  const bruto = localStorage.getItem(CHAVE)
-  if (bruto === null) return gravar(semente())
-  try {
-    const db = JSON.parse(bruto)
-    if (COLECOES.every((c) => Array.isArray(db[c])) && db.usuarios.length) return db
-  } catch { /* tratado abaixo */ }
-  localStorage.setItem(`${CHAVE}:recuperacao:${Date.now()}`, bruto)
-  return gravar(semente())
+// O servidor devolve no máximo 1000 linhas por vez; aqui vêm todas.
+async function tudo(consulta) {
+  const linhas = []
+  for (;;) {
+    const parte = await pedir(consulta().range(linhas.length, linhas.length + 999))
+    linhas.push(...parte)
+    if (parte.length < 1000) break
+  }
+  if (!linhas.length) await exigirAtivo() // lista vazia também é o que recebe quem perdeu o acesso
+  return linhas
 }
+const uma = async (consulta) => { const [linha] = await pedir(consulta.limit(1)); if (!linha) { await exigirAtivo(); throw new ErroApp(SEM_ACESSO) } return linha }
 
-const usuarioDe = (db) => db.usuarios.find((u) => u.id === sessionStorage.getItem(CHAVE_USUARIO) && u.ativo)
-
-// Toda função pública lê o estado, confere quem está usando e só então age.
-const acao = (fn) => async (...args) => {
-  const db = ler()
-  const u = usuarioDe(db)
-  exige(u, 'Entre para continuar.')
-  return fn(db, u, ...args)
-}
-
-const agora = () => new Date().toISOString()
 const semAcento = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 const contem = (texto, busca = '') => semAcento(texto).includes(semAcento(busca.trim()))
 const porNome = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR')
-const achar = (lista, id, nome) => { const x = lista.find((i) => i.id === id); exige(x, `${nome} não encontrado(a) ou removido(a).`); return x }
-const vinculoAtivo = (db, alunoId) => db.vinculos.find((v) => v.alunoId === alunoId && !v.fim)
-const exigePapel = (u, papel) => exige(u.papel === papel)
-const exigeSobre = (db, u, oQue, alunoId) => exige(r.pode(db.vinculos, u, oQue, alunoId))
-const feitas = (db, alunoId) => db.sessoes.filter((s) => s.alunoId === alunoId && s.fim).sort((a, b) => b.inicio.localeCompare(a.inicio))
-const alunosDe = (db, u) => db.usuarios.filter((a) => a.papel === 'aluno' && r.pode(db.vinculos, u, 'verTreinos', a.id))
 
-// ---- entrada
-export async function usuariosDemo() {
-  return ler().usuarios.filter((u) => u.ativo).map(({ id, nome, papel }) => ({ id, nome, papel }))
+// ---- conta
+const ERROS_DE_LOGIN = {
+  invalid_credentials: 'E-mail ou senha incorretos.',
+  weak_password: 'Use uma senha com 10 caracteres ou mais.',
+  same_password: 'Escolha uma senha diferente da atual.',
+  otp_expired: 'Este link venceu ou já foi usado.',
+  over_request_rate_limit: 'Muitas tentativas. Espere alguns minutos e tente de novo.',
+  over_email_send_rate_limit: 'Já enviamos um e-mail há pouco. Espere um minuto e tente de novo.',
 }
-export async function entrar(id) {
-  const u = achar(ler().usuarios, id, 'Usuário')
-  exige(u.ativo, 'Este cadastro está inativo.')
-  sessionStorage.setItem(CHAVE_USUARIO, id)
-  return u
+async function autenticar(chamada) {
+  const { data, error } = await chamada
+  if (!error) return data
+  if (error.name === 'AuthRetryableFetchError') throw new ErroConexao()
+  if (error.message === 'convite_invalido') throw new ErroApp('Este convite não vale mais. Peça outro link a quem convidou você.')
+  if (ERROS_DE_LOGIN[error.code]) throw Object.assign(new ErroApp(ERROS_DE_LOGIN[error.code]), { code: error.code })
+  throw error
 }
-export async function sair() { sessionStorage.removeItem(CHAVE_USUARIO) }
-export async function usuarioAtual() { return usuarioDe(ler()) ?? null }
+
+let eu = null // { id, nome, email, papel }
+let fila = null // só para aluno
+let motivo = '' // por que a pessoa foi levada à tela de entrada
+
+async function meuPerfil() {
+  const { data: { session } } = await banco.auth.getSession()
+  if (!session) return null
+  return (await pedir(banco.from('perfis').select('id, nome, email, papel').eq('conta', session.user.id)))[0] ?? null
+}
+async function esquecer() {
+  usarFila(null)
+  eu = null
+  await banco.auth.signOut({ scope: 'local' })
+}
+async function perderAcesso() { motivo = INATIVO; await esquecer() }
+async function exigirAtivo() { if (!await meuPerfil()) { await perderAcesso(); throw new ErroApp(INATIVO) } }
+
+export async function usuarioAtual() {
+  const { data: { session } } = await banco.auth.getSession()
+  if (!session) { usarFila(null); eu = null; return null }
+  const perfil = await meuPerfil()
+  if (!perfil) { await perderAcesso(); return null }
+  if (eu?.id !== perfil.id) usarFila(perfil)
+  eu = perfil
+  return perfil
+}
+export async function entrar(email, senha) {
+  exige(email.trim() && senha, 'Informe o e-mail e a senha.')
+  try { await autenticar(banco.auth.signInWithPassword({ email: email.trim(), password: senha })) } catch (erro) {
+    if (erro.code !== 'email_not_confirmed') throw erro
+    await autenticar(banco.auth.resend({ type: 'signup', email: email.trim() }))
+    throw new ErroApp('Falta confirmar seu e-mail. Enviamos outro link agora.')
+  }
+  const perfil = await usuarioAtual()
+  motivo = ''
+  exige(perfil, INATIVO)
+  return perfil
+}
+export const sair = async () => { motivo = ''; await esquecer() }
+export const motivoDaSaida = () => motivo
+// Avisa quando outra pessoa entra, ou a atual sai, nesta ou em outra aba.
+export function aoMudarConta(avisar) {
+  let atual
+  const { data } = banco.auth.onAuthStateChange((_, sessao) => {
+    const id = sessao?.user.id ?? null
+    if (id === atual) return
+    atual = id
+    setTimeout(avisar) // o Supabase não aceita novas chamadas de dentro deste aviso
+  })
+  return () => data.subscription.unsubscribe()
+}
+
+export const verConvite = (codigo) => agir('ver_convite', { p_codigo: codigo })
+export const criarConta = async (email, senha, codigo) => {
+  exige(senha.length >= 10, ERROS_DE_LOGIN.weak_password)
+  return autenticar(banco.auth.signUp({ email, password: senha, options: { data: { convite: codigo } } }))
+}
+export const confirmarEmail = (codigo) => autenticar(banco.auth.verifyOtp({ token_hash: codigo, type: 'email' }))
+export const pedirNovaSenha = async (email) => {
+  exige(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()), 'Informe um e-mail válido.')
+  return autenticar(banco.auth.resetPasswordForEmail(email.trim()))
+}
+let linkAberto // o link só pode ser aberto uma vez; se a senha for recusada, a pessoa tenta outra com ele já aberto
+export async function trocarSenha(codigo, senha) {
+  exige(senha.length >= 10, ERROS_DE_LOGIN.weak_password)
+  if (linkAberto !== codigo) await autenticar(banco.auth.verifyOtp({ token_hash: codigo, type: 'recovery' }))
+  linkAberto = codigo
+  await autenticar(banco.auth.updateUser({ password: senha }))
+}
+export async function cancelarCadastro(senha) {
+  exige(senha, 'Informe a senha.')
+  try { await autenticar(banco.auth.signInWithPassword({ email: eu.email, password: senha })) } catch (erro) {
+    throw erro.code === 'invalid_credentials' ? new ErroApp('Senha incorreta.') : erro
+  }
+  await agir('cancelar_cadastro')
+  fila?.apagar()
+  motivo = 'Seu cadastro foi cancelado e seus dados foram apagados.'
+  await esquecer()
+}
 
 // ---- pessoas
-function validarPessoa(db, { id, nome, email }) {
-  const limpo = { nome: nome.trim(), email: email.trim().toLowerCase() }
-  exige(limpo.nome && limpo.nome.length <= 80, 'Informe um nome de até 80 letras.')
-  exige(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(limpo.email), 'Informe um e-mail válido.')
-  exige(!db.usuarios.some((u) => u.email === limpo.email && u.id !== id), 'Já existe um cadastro com este e-mail.')
-  return limpo
-}
-function novaPessoa(db, dados, papel) {
-  const pessoa = { id: r.novoId(), ...validarPessoa(db, dados), papel, ativo: true, criadoEm: agora() }
-  db.usuarios.push(pessoa)
-  return pessoa
-}
-function vincular(db, alunoId, personalId) {
-  const atual = vinculoAtivo(db, alunoId)
-  if ((atual?.personalId ?? null) === personalId) return
-  if (atual) atual.fim = agora()
-  if (!personalId) return
-  const p = db.usuarios.find((u) => u.id === personalId)
-  exige(p?.papel === 'personal' && p.ativo, 'Escolha um personal ativo.')
-  db.vinculos.push({ id: r.novoId(), personalId, alunoId, inicio: agora(), fim: null })
-}
+const semanaAtual = () => { const hoje = r.diaLocal(); return { p_de: r.inicioDaSemana(hoje), p_ate: hoje } }
+const paraAluno = (a) => ({
+  id: a.id, nome: a.nome, email: a.email, ativo: a.ativo, ultimoTreino: a.ultimo_treino, temRotina: a.tem_rotina, treinosNoPeriodo: a.treinos_no_periodo,
+  diasParado: r.diasEntre(a.ultimo_treino ?? r.diaLocal(new Date(a.criado_em)), r.diaLocal()),
+  conta: r.situacaoConta({ conta: a.conta, ativadaEm: a.ativada_em, conviteAte: a.convite_ate }),
+})
+const todosAlunos = async (periodo = semanaAtual()) => (await tudo(() => banco.rpc('resumo_alunos', periodo).order('id'))).map(paraAluno).sort(porNome)
 
-const resumoAluno = (db, a) => {
-  const hoje = r.diaLocal()
-  const sessoes = feitas(db, a.id)
-  const ultimo = sessoes[0]?.dia ?? null
-  return {
-    id: a.id, nome: a.nome, email: a.email, ativo: a.ativo, ultimoTreino: ultimo,
-    temRotina: db.rotinas.some((x) => x.alunoId === a.id && publicada(db, x)),
-    diasParado: r.diasEntre(ultimo ?? r.diaLocal(new Date(a.criadoEm)), hoje),
-    treinosNaSemana: r.frequencia(sessoes, r.inicioDaSemana(hoje), hoje),
-  }
-}
+export const listarAlunos = async ({ busca, arquivados = false } = {}) => (await todosAlunos()).filter((a) => a.ativo !== arquivados && contem(`${a.nome} ${a.email}`, busca))
+export const obterAluno = async (id) => paraAluno(await uma(banco.rpc('resumo_alunos', semanaAtual()).eq('id', id)))
+export const salvarPessoa = async ({ id, nome, email, papel, personalId }) => ({ id: await agir('salvar_pessoa', { p_id: id ?? null, p_nome: nome, p_email: email ?? '', p_papel: papel ?? null, p_personal: personalId || null }) })
+export const definirAtivo = (id, ativo) => agir('definir_ativo', { p_id: id, p_ativo: ativo })
+export const gerarConvite = (id) => agir('gerar_convite', { p_perfil: id })
 
-export const listarAlunos = acao((db, u, { busca, arquivados = false } = {}) => {
-  exigePapel(u, 'personal')
-  return alunosDe(db, u).filter((a) => a.ativo !== arquivados && contem(`${a.nome} ${a.email}`, busca)).map((a) => resumoAluno(db, a)).sort(porNome)
-})
-export const obterAluno = acao((db, u, id) => {
-  exigePapel(u, 'personal')
-  exigeSobre(db, u, 'verTreinos', id)
-  return resumoAluno(db, achar(db.usuarios, id, 'Aluno'))
-})
-export const salvarAluno = acao((db, u, dados) => {
-  exigePapel(u, 'personal')
-  if (!dados.id) {
-    const novo = novaPessoa(db, dados, 'aluno')
-    vincular(db, novo.id, u.id)
-    gravar(db)
-    return novo
-  }
-  exigeSobre(db, u, 'editarAluno', dados.id)
-  const aluno = Object.assign(achar(db.usuarios, dados.id, 'Aluno'), validarPessoa(db, dados))
-  gravar(db)
-  return aluno
-})
-export const definirAtivo = acao((db, u, id, ativo) => {
-  const pessoa = achar(db.usuarios, id, 'Cadastro')
-  exige(pessoa.papel !== 'admin')
-  if (pessoa.papel === 'aluno') exigeSobre(db, u, 'editarAluno', id)
-  else exigeSobre(db, u, 'administrar')
-  pessoa.ativo = ativo
-  if (!ativo && pessoa.papel === 'personal') for (const v of db.vinculos) if (v.personalId === id && !v.fim) v.fim = agora()
-  gravar(db)
-})
-
-export const resumoPersonal = acao((db, u) => {
-  exigePapel(u, 'personal')
-  const alunos = alunosDe(db, u).filter((a) => a.ativo).map((a) => resumoAluno(db, a))
+export async function resumoPersonal() {
+  const [todos, semResposta] = await Promise.all([todosAlunos(), pedir(feedbacks('id, perfis!inner(id)', { pendentes: true }, { count: 'exact', head: true }))])
+  const alunos = todos.filter((a) => a.ativo)
   return {
     alunosAtivos: alunos.length,
-    treinosNaSemana: alunos.reduce((t, a) => t + a.treinosNaSemana, 0),
-    semResposta: feedbacksDe(db, u).filter(pendente).length,
+    treinosNaSemana: alunos.reduce((t, a) => t + a.treinosNoPeriodo, 0),
+    semResposta,
     atencao: alunos.filter((a) => !a.temRotina || a.diasParado >= 5).sort((a, b) => b.diasParado - a.diasParado),
   }
-})
+}
 
 // ---- rotinas
-const ultimaVersao = (db, rotinaId) => db.versoes.filter((v) => v.rotinaId === rotinaId).at(-1) ?? null
-const publicada = (db, rotina) => !rotina.arquivada && !!ultimaVersao(db, rotina.id)
-const exigeRotina = (db, u, rotina) => (rotina.alunoId
-  ? exigeSobre(db, u, 'prescrever', rotina.alunoId)
-  : exige(u.papel === 'personal' && rotina.personalId === u.id))
-const comVersao = (db, rotina) => {
-  const v = ultimaVersao(db, rotina.id)
-  return { ...rotina, versao: v && { numero: v.numero, publicadaEm: v.publicadaEm } }
-}
+const ROTINA = 'id, personalId:personal_id, alunoId:aluno_id, nome, treinos, alterada, arquivada, revisao, versoes(numero, publicadaEm:publicada_em)'
+const paraRotina = ({ versoes, ...rotina }) => ({ ...rotina, versao: versoes.toSorted((a, b) => b.numero - a.numero)[0] ?? null })
 
-export const listarModelos = acao((db, u) => {
-  exigePapel(u, 'personal')
-  return db.rotinas.filter((x) => !x.alunoId && x.personalId === u.id).sort(porNome)
-})
-export const listarRotinas = acao((db, u, alunoId) => {
-  exigeSobre(db, u, 'prescrever', alunoId)
-  return db.rotinas.filter((x) => x.alunoId === alunoId).map((x) => comVersao(db, x)).reverse()
-})
-export const obterRotina = acao((db, u, id) => {
-  const rotina = achar(db.rotinas, id, 'Rotina')
-  exigeRotina(db, u, rotina)
-  return comVersao(db, rotina)
-})
-function criarRotina(db, u, { alunoId = null, nome, treinos }) {
-  const rotina = { id: r.novoId(), personalId: u.id, alunoId, nome, treinos, alterada: !!alunoId, arquivada: false }
-  exigeRotina(db, u, rotina)
-  db.rotinas.push(rotina)
-  gravar(db)
-  return comVersao(db, rotina)
+export const listarModelos = async () => (await tudo(() => banco.from('rotinas').select(ROTINA).is('aluno_id', null).order('id'))).map(paraRotina).sort(porNome)
+export const listarRotinas = async (alunoId) => (await tudo(() => banco.from('rotinas').select(ROTINA).eq('aluno_id', alunoId).order('criada_em', { ascending: false }))).map(paraRotina)
+export const obterRotina = async (id) => paraRotina(await uma(banco.from('rotinas').select(ROTINA).eq('id', id)))
+export const salvarRascunho = async ({ id, revisao, alunoId, nome, treinos }) =>
+  paraRotina(await pedir(banco.rpc('salvar_rotina', { p_id: id ?? null, p_revisao: revisao ?? null, p_aluno: alunoId ?? null, p_nome: nome, p_treinos: treinos }).select(ROTINA).single()))
+export async function copiarRotina(id, alunoId = null) {
+  const origem = await obterRotina(id)
+  const nome = alunoId === origem.alunoId ? `${origem.nome} (cópia)`.slice(0, 80) : origem.nome.replace(/^Modelo: /, '')
+  return salvarRascunho({ alunoId, nome, treinos: origem.treinos })
 }
-export const salvarRascunho = acao((db, u, dados) => {
-  if (!dados.id) return criarRotina(db, u, dados)
-  const rotina = achar(db.rotinas, dados.id, 'Rotina')
-  exigeRotina(db, u, rotina)
-  Object.assign(rotina, { nome: dados.nome, treinos: dados.treinos, alterada: !!rotina.alunoId })
-  gravar(db)
-  return comVersao(db, rotina)
-})
-export const copiarRotina = acao((db, u, id, alunoId = null) => {
-  const origem = achar(db.rotinas, id, 'Rotina')
-  exigeRotina(db, u, origem)
-  const nome = alunoId === origem.alunoId ? `${origem.nome} (cópia)` : origem.nome.replace(/^Modelo: /, '')
-  return criarRotina(db, u, { alunoId, nome, treinos: origem.treinos })
-})
-export const excluirModelo = acao((db, u, id) => {
-  const rotina = achar(db.rotinas, id, 'Rotina')
-  exigeRotina(db, u, rotina)
-  exige(!rotina.alunoId, 'Só um modelo pode ser excluído.')
-  db.rotinas = db.rotinas.filter((x) => x.id !== id)
-  gravar(db)
-})
-export const publicarRotina = acao((db, u, id) => {
-  const rotina = achar(db.rotinas, id, 'Rotina')
-  exigeRotina(db, u, rotina)
-  exige(rotina.alunoId, 'Um modelo não é publicado. Copie-o para um aluno.')
-  const erros = r.validarRotina(rotina)
+export const excluirModelo = (id) => agir('excluir_modelo', { p_id: id })
+export async function publicarRotina({ id, revisao, nome, treinos, alunoId }) {
+  const erros = alunoId ? r.validarRotina({ nome, treinos }) : []
   exige(!erros.length, erros.join(' '))
-  const instrucoes = new Map(db.exercicios.map((e) => [e.id, e.instrucoes]))
-  db.versoes.push({
-    id: r.novoId(), rotinaId: id, numero: (ultimaVersao(db, id)?.numero ?? 0) + 1, publicadaEm: agora(), nome: rotina.nome,
-    // Cópia com nome e instruções do dia: o histórico não muda com o catálogo.
-    treinos: rotina.treinos.map((t) => ({ ...t, itens: t.itens.map((i) => ({ ...i, instrucoes: instrucoes.get(i.exercicioId) ?? '' })) })),
-  })
-  for (const outra of db.rotinas) if (outra.alunoId === rotina.alunoId && ultimaVersao(db, outra.id)) outra.arquivada = outra.id !== id
-  rotina.alterada = false
-  gravar(db)
-  return comVersao(db, rotina)
-})
+  await agir('publicar_rotina', { p_id: id, p_revisao: revisao })
+  return obterRotina(id)
+}
 
 // ---- exercícios
-const dono = (u) => (u.papel === 'admin' ? null : u.id)
-
-export const listarExercicios = acao((db, u, { busca, grupo, equipamento, favoritos } = {}) => {
-  exige(u.papel !== 'aluno')
-  const meus = new Set(db.favoritos.filter((f) => f.personalId === u.id).map((f) => f.exercicioId))
-  return db.exercicios
-    .filter((e) => e.ativo && (!e.criadoPor || e.criadoPor === u.id))
+export async function listarExercicios({ busca, grupo, equipamento, favoritos } = {}) {
+  const [todos, marcados] = await Promise.all([
+    tudo(() => banco.from('exercicios').select('id, nome, grupo, equipamento, instrucoes, criadoPor:criado_por').eq('ativo', true).order('id')),
+    eu.papel === 'personal' ? pedir(banco.from('favoritos').select('exercicio_id')) : [],
+  ])
+  const meus = new Set(marcados.map((f) => f.exercicio_id))
+  const dono = eu.papel === 'admin' ? null : eu.id
+  return todos
     .filter((e) => contem(e.nome, busca) && (!grupo || e.grupo === grupo) && (!equipamento || e.equipamento === equipamento) && (!favoritos || meus.has(e.id)))
-    .map((e) => ({ ...e, favorito: meus.has(e.id), editavel: e.criadoPor === dono(u) }))
+    .map((e) => ({ ...e, favorito: meus.has(e.id), editavel: e.criadoPor === dono }))
     .sort(porNome)
-})
-export const salvarExercicio = acao((db, u, { id, nome, grupo, equipamento, instrucoes = '' }) => {
-  exige(u.papel !== 'aluno')
-  const dados = { nome: nome.trim(), grupo, equipamento, instrucoes: instrucoes.trim() }
-  const existente = id && achar(db.exercicios, id, 'Exercício')
-  exige(!existente || existente.criadoPor === dono(u))
-  exige(dados.nome && dados.nome.length <= 80, 'Informe um nome de até 80 letras.')
-  exige(r.GRUPOS.includes(grupo) && r.EQUIPAMENTOS.includes(equipamento), 'Escolha o grupo muscular e o equipamento.')
-  const exercicio = existente ? Object.assign(existente, dados) : { id: r.novoId(), ...dados, criadoPor: dono(u), ativo: true }
-  if (!existente) db.exercicios.push(exercicio)
-  gravar(db)
-  return exercicio
-})
-export const arquivarExercicio = acao((db, u, id) => {
-  const e = achar(db.exercicios, id, 'Exercício')
-  exige(u.papel !== 'aluno' && e.criadoPor === dono(u))
-  e.ativo = false
-  gravar(db)
-})
-export const favoritar = acao((db, u, exercicioId, sim) => {
-  exigePapel(u, 'personal')
-  db.favoritos = db.favoritos.filter((f) => !(f.personalId === u.id && f.exercicioId === exercicioId))
-  if (sim) db.favoritos.push({ personalId: u.id, exercicioId })
-  gravar(db)
-})
+}
+export const salvarExercicio = async ({ id, nome, grupo, equipamento, instrucoes = '' }) =>
+  ({ id: await agir('salvar_exercicio', { p_id: id ?? null, p_nome: nome, p_grupo: grupo, p_equipamento: equipamento, p_instrucoes: instrucoes }) })
+export const arquivarExercicio = (id) => agir('arquivar_exercicio', { p_id: id })
+export const favoritar = (id, sim) => agir('favoritar', { p_exercicio: id, p_sim: sim })
 
 // ---- treino do aluno
-const treinoDa = (db, sessao) => achar(achar(db.versoes, sessao.versaoId, 'Versão').treinos, sessao.treinoId, 'Treino')
-const rotinaAtual = (db, alunoId) => db.rotinas.find((x) => x.alunoId === alunoId && publicada(db, x))
-const aberta = (db, alunoId) => db.sessoes.find((s) => s.alunoId === alunoId && !s.fim) ?? null
+const SESSAO = 'id, alunoId:aluno_id, versaoId:versao_id, treinoId:treino_id, nomeTreino:nome_treino, dia, inicio, fim, series, esforco, comentario, resposta, respondidaEm:respondida_em'
+const comTreino = ({ versao, ...s }) => ({ ...s, treino: versao.treinos.find((t) => t.id === s.treinoId) })
+const enviar = (sessaoId, e) => (e.tipo === 'fim'
+  ? agir('finalizar_sessao', { p_sessao: sessaoId, p_esforco: e.esforco, p_comentario: e.comentario, p_fim: e.fim })
+  : agir('registrar_serie', { p_sessao: sessaoId, p_item: e.itemId, p_numero: e.numero, p_carga: e.carga, p_repeticoes: e.repeticoes, p_feita: e.feita }))
 
-function proximoDo(db, alunoId) {
-  const rotina = rotinaAtual(db, alunoId)
-  if (!rotina) return { versao: null, proximo: null }
-  const versao = ultimaVersao(db, rotina.id)
-  const daRotina = new Set(db.versoes.filter((v) => v.rotinaId === rotina.id).map((v) => v.id))
-  const ultimo = feitas(db, alunoId).find((s) => daRotina.has(s.versaoId))
-  return { versao, proximo: r.proximoTreino(versao.treinos, ultimo?.treinoId) }
+// Situação da fila, para as telas acompanharem com useSyncExternalStore.
+const VAZIA = { pendentes: 0, semConexao: false, recusa: null, sessao: null }
+let situacao = VAZIA
+const ouvintes = new Set()
+const avisarFila = () => { situacao = fila?.estado() ?? VAZIA; for (const f of ouvintes) f() }
+export const situacaoDaFila = () => situacao
+export const ouvirFila = (f) => { ouvintes.add(f); return () => ouvintes.delete(f) }
+
+let tentativa
+function usarFila(perfil) {
+  clearInterval(tentativa)
+  fila = perfil?.papel === 'aluno' ? criarFila({
+    chave: `meu-treino:treino:${perfil.id}`, armazem: localStorage, enviar, aoMudar: avisarFila,
+    travar: (f) => (globalThis.navigator?.locks ? navigator.locks.request('meu-treino:envio', f) : f()),
+  }) : null
+  avisarFila()
+  if (fila && globalThis.window) tentativa = setInterval(() => { if (situacao.semConexao) tentarEnviar() }, 10000)
+  tentarEnviar()
+}
+export const tentarEnviar = async () => { if (fila?.estado().pendentes) await fila.enviarTudo() }
+export const apagarCopia = () => fila.apagar()
+if (globalThis.window) {
+  addEventListener('online', tentarEnviar)
+  addEventListener('storage', avisarFila)
 }
 
-export const inicioAluno = acao((db, u) => {
-  exigePapel(u, 'aluno')
-  const sessoes = feitas(db, u.id)
-  return { ...proximoDo(db, u.id), emAndamento: aberta(db, u.id), dias: sessoes.map((s) => s.dia), ultimaResposta: sessoes.find((s) => s.resposta) ?? null }
-})
-export const iniciarSessao = acao((db, u, treinoId) => {
-  exigePapel(u, 'aluno')
-  const atual = aberta(db, u.id)
-  if (atual) return atual
-  const { versao, proximo } = proximoDo(db, u.id)
-  exige(versao, 'Seu personal ainda não publicou um treino.')
-  const treino = treinoId ? achar(versao.treinos, treinoId, 'Treino') : proximo
-  const anteriores = feitas(db, u.id).flatMap((s) => s.series).filter((s) => s.feita && s.carga !== null)
-  const sessao = {
-    id: r.novoId(), alunoId: u.id, versaoId: versao.id, treinoId: treino.id, nomeTreino: treino.nome,
-    dia: r.diaLocal(), inicio: agora(), fim: null, esforco: null, comentario: '', resposta: '', respondidaEm: null,
-    series: treino.itens.flatMap((i) => i.series.map((s, n) => ({
-      itemId: i.id, exercicioId: i.exercicioId, nome: i.nomeExercicio, numero: n + 1, tipo: s.tipo,
-      carga: anteriores.find((a) => a.exercicioId === i.exercicioId && a.numero === n + 1 && a.tipo === s.tipo)?.carga ?? s.carga,
-      repeticoes: null, feita: false,
-    }))),
+export async function inicioAluno() {
+  await tentarEnviar()
+  const local = fila.atual()
+  const emAndamento = local && !local.fim ? local : null
+  try {
+    const [[versao], feitas, [aberta]] = await Promise.all([
+      pedir(banco.from('versoes').select('id, rotinaId:rotina_id, numero, nome, treinos').order('publicada_em', { ascending: false }).limit(1)),
+      tudo(() => banco.from('sessoes').select('id, dia, treinoId:treino_id, nomeTreino:nome_treino, resposta, versao:versoes(rotinaId:rotina_id)').not('fim', 'is', null).order('inicio', { ascending: false }).order('id')),
+      pedir(banco.from('sessoes').select(SESSAO).is('fim', null).limit(1)),
+    ])
+    // Sem nada por enviar, vale o banco: o treino pode ter sido finalizado ou descartado em outro aparelho.
+    const { pendentes } = fila.estado()
+    if (local && !pendentes && local.id !== aberta?.id) fila.apagar()
+    const ultimo = versao && feitas.find((s) => s.versao.rotinaId === versao.rotinaId)
+    return {
+      versao: versao ?? null, proximo: versao ? r.proximoTreino(versao.treinos, ultimo?.treinoId) : null,
+      emAndamento: pendentes ? emAndamento : aberta ?? null,
+      dias: feitas.map((s) => s.dia), ultimaResposta: feitas.find((s) => s.resposta) ?? null,
+    }
+  } catch (erro) {
+    if (!(erro instanceof ErroConexao) || !local) throw erro
+    return { versao: null, proximo: null, emAndamento, dias: [], ultimaResposta: null, semConexao: true }
   }
-  db.sessoes.push(sessao)
-  gravar(db)
-  return sessao
-})
-export const obterSessao = acao((db, u, id) => {
-  const s = achar(db.sessoes, id, 'Treino')
-  exigeSobre(db, u, 'verTreinos', s.alunoId)
-  return { ...s, treino: treinoDa(db, s) }
-})
-const minhaAberta = (db, u, id) => {
-  const s = achar(db.sessoes, id, 'Treino')
-  exigeSobre(db, u, 'registrar', s.alunoId)
-  exige(!s.fim, 'Este treino já foi finalizado.')
-  return s
 }
-export const registrarSerie = acao((db, u, id, itemId, numero, { carga, repeticoes, feita }) => {
-  const serie = minhaAberta(db, u, id).series.find((s) => s.itemId === itemId && s.numero === numero)
-  exige(serie, 'Série não encontrada.')
+export async function iniciarSessao(treinoId) {
+  await tentarEnviar()
+  const { pendentes, recusa } = fila.estado()
+  exige(!pendentes, recusa ? 'O treino anterior não foi aceito pelo servidor. Resolva o aviso antes de começar outro.' : 'O treino anterior ainda não foi enviado. Conecte à internet para enviar antes de começar outro.')
+  const { id } = await agir('iniciar_sessao', { p_treino: treinoId, p_dia: r.diaLocal() })
+  return obterSessao(id)
+}
+export async function obterSessao(id) {
+  const local = fila?.atual()
+  const nossa = local?.id === id
+  if (nossa && fila.estado().pendentes) return local
+  try {
+    const sessao = comTreino(await uma(banco.from('sessoes').select(`${SESSAO}, versao:versoes(treinos)`).eq('id', id)))
+    if (fila && !sessao.fim) fila.abrir(sessao)
+    return sessao
+  } catch (erro) {
+    if (erro instanceof ErroConexao && nossa) return local
+    throw erro
+  }
+}
+const exigeAberta = (id) => { const s = fila.atual(); exige(s?.id === id && !s.fim, 'Este treino já foi finalizado ou descartado.'); return s }
+// Grava no aparelho e devolve na hora; o envio segue por conta própria.
+export async function registrarSerie(id, itemId, numero, { carga, repeticoes, feita }) {
+  const s = exigeAberta(id)
+  exige(s.series.some((x) => x.itemId === itemId && x.numero === numero), 'Série não encontrada.')
   exige(carga === null || (carga >= 0 && carga <= 1000), 'Informe a carga em kg, de 0 a 1000.')
   exige(repeticoes === null ? !feita : Number.isInteger(repeticoes) && repeticoes > 0 && repeticoes <= 1000, 'Informe as repetições em número inteiro.')
-  Object.assign(serie, { carga, repeticoes, feita })
-  gravar(db)
-})
-export const finalizarSessao = acao((db, u, id, { esforco, comentario = '' }) => {
-  const s = achar(db.sessoes, id, 'Treino')
-  exigeSobre(db, u, 'registrar', s.alunoId)
-  if (s.fim) return s
+  fila.serie(itemId, numero, { carga, repeticoes, feita })
+  tentarEnviar()
+}
+export async function finalizarSessao(id, { esforco, comentario = '' }) {
+  exigeAberta(id)
   exige(Number.isInteger(esforco) && esforco >= 1 && esforco <= 5, 'Escolha o esforço de 1 a 5.')
-  Object.assign(s, { fim: agora(), esforco, comentario: comentario.trim().slice(0, 1000) })
-  gravar(db)
-  return s
-})
-export const descartarSessao = acao((db, u, id) => {
-  minhaAberta(db, u, id)
-  db.sessoes = db.sessoes.filter((s) => s.id !== id)
-  gravar(db)
-})
-
-// ---- acompanhamento
-const pendente = (s) => !!s.comentario && !s.resposta
-const feedbacksDe = (db, u) => {
-  const nomes = new Map(alunosDe(db, u).filter((a) => a.ativo).map((a) => [a.id, a.nome]))
-  return db.sessoes.filter((s) => s.fim && nomes.has(s.alunoId)).sort((a, b) => b.fim.localeCompare(a.fim)).map((s) => ({ ...s, nomeAluno: nomes.get(s.alunoId) }))
+  fila.finalizar({ esforco, comentario: comentario.trim().slice(0, 1000) })
+  await fila.enviarTudo()
+  return { enviado: !fila.estado().pendentes }
+}
+export async function descartarSessao(id) {
+  await agir('descartar_sessao', { p_sessao: id })
+  if (fila.atual()?.id === id) fila.apagar()
 }
 
-export const historico = acao((db, u, alunoId) => { exigeSobre(db, u, 'verTreinos', alunoId); return feitas(db, alunoId) })
-export const evolucao = acao((db, u, alunoId) => { exigeSobre(db, u, 'verTreinos', alunoId); return r.evolucaoCarga(feitas(db, alunoId)) })
-export const listarFeedbacks = acao((db, u, { pendentes = false } = {}) => {
-  exigePapel(u, 'personal')
-  return feedbacksDe(db, u).filter((s) => !pendentes || pendente(s))
-})
-export const responderFeedback = acao((db, u, id, texto) => {
-  const s = achar(db.sessoes, id, 'Treino')
-  exigeSobre(db, u, 'prescrever', s.alunoId)
-  exige(s.fim, 'O treino ainda não foi finalizado.')
-  exige(texto.trim(), 'Escreva a resposta.')
-  Object.assign(s, { resposta: texto.trim().slice(0, 1000), respondidaEm: agora() })
-  gravar(db)
-})
-export const relatorioFrequencia = acao((db, u, de, ate) => {
-  exigePapel(u, 'personal')
+// ---- acompanhamento
+const feedbacks = (colunas, { pendentes }, opcoes) => {
+  const q = banco.from('sessoes').select(colunas, opcoes).not('fim', 'is', null).eq('perfis.ativo', true)
+  return pendentes ? q.neq('comentario', '').eq('resposta', '') : q
+}
+export const historico = (alunoId) => tudo(() => banco.from('sessoes').select(SESSAO).eq('aluno_id', alunoId).not('fim', 'is', null).order('inicio', { ascending: false }).order('id'))
+export async function listarFeedbacks({ pendentes = false, limite = 50 } = {}) {
+  const linhas = await pedir(feedbacks(`${SESSAO}, perfis!inner(nome)`, { pendentes }).order('fim', { ascending: false }).order('id').limit(limite + 1))
+  if (!linhas.length) await exigirAtivo()
+  return { lista: linhas.slice(0, limite).map(({ perfis, ...s }) => ({ ...s, nomeAluno: perfis.nome })), mais: linhas.length > limite }
+}
+export const responderFeedback = async (id, texto) => { exige(texto.trim(), 'Escreva a resposta.'); return agir('responder_feedback', { p_sessao: id, p_texto: texto }) }
+export async function relatorioFrequencia(de, ate) {
   exige(de && ate && de <= ate, 'A data inicial precisa ser anterior à final.')
-  return alunosDe(db, u).filter((a) => a.ativo).map((a) => ({ id: a.id, nome: a.nome, treinos: r.frequencia(feitas(db, a.id), de, ate) }))
-    .sort((a, b) => b.treinos - a.treinos || porNome(a, b))
-})
+  return (await todosAlunos({ p_de: de, p_ate: ate })).filter((a) => a.ativo).map((a) => ({ id: a.id, nome: a.nome, treinos: a.treinosNoPeriodo })).sort((a, b) => b.treinos - a.treinos)
+}
 
 // ---- administração: cadastro e vínculos, nunca treinos
-const semPersonal = (db, a) => a.papel === 'aluno' && a.ativo && !vinculoAtivo(db, a.id)
+const todasPessoas = async () => (await tudo(() => banco.from('perfis')
+  .select('id, nome, email, papel, ativo, conta, ativadaEm:ativada_em, convites!convites_perfil_id_fkey(validade, usado_em), vinculos!vinculos_aluno_id_fkey(personalId:personal_id)')
+  .neq('papel', 'admin').is('vinculos.fim', null).order('id')))
+  .map(({ convites, vinculos, conta, ativadaEm, ...p }) => ({ ...p, personalId: vinculos[0]?.personalId ?? null, conta: r.situacaoConta({ conta, ativadaEm, conviteAte: convites && !convites.usado_em ? convites.validade : null }) }))
+const semPersonal = (p) => p.papel === 'aluno' && p.ativo && !p.personalId
 
-export const resumoAdmin = acao((db, u) => {
-  exigeSobre(db, u, 'administrar')
-  const ativos = (papel) => db.usuarios.filter((x) => x.papel === papel && x.ativo).length
-  return { personais: ativos('personal'), alunos: ativos('aluno'), semPersonal: db.usuarios.filter((a) => semPersonal(db, a)).length }
-})
-export const listarPessoas = acao((db, u, { papel, busca, semVinculo } = {}) => {
-  exigeSobre(db, u, 'administrar')
-  return db.usuarios
-    .filter((x) => x.papel !== 'admin' && (!papel || x.papel === papel) && contem(`${x.nome} ${x.email}`, busca) && (!semVinculo || semPersonal(db, x)))
-    .map((x) => ({ ...x, personalId: vinculoAtivo(db, x.id)?.personalId ?? null }))
-    .sort(porNome)
-})
-export const salvarPessoa = acao((db, u, dados) => {
-  exigeSobre(db, u, 'administrar')
-  let pessoa
-  if (dados.id) {
-    pessoa = achar(db.usuarios, dados.id, 'Cadastro')
-    exige(pessoa.papel !== 'admin')
-    Object.assign(pessoa, validarPessoa(db, dados))
-  } else {
-    exige(['personal', 'aluno'].includes(dados.papel), 'Escolha o perfil.')
-    pessoa = novaPessoa(db, dados, dados.papel)
-    if (dados.papel === 'aluno') vincular(db, pessoa.id, dados.personalId || null)
-  }
-  gravar(db)
-  return pessoa
-})
-export const trocarVinculo = acao((db, u, alunoId, personalId) => {
-  exigeSobre(db, u, 'administrar')
-  exige(achar(db.usuarios, alunoId, 'Aluno').papel === 'aluno', 'Escolha um aluno.')
-  vincular(db, alunoId, personalId || null)
-  gravar(db)
-})
+export async function resumoAdmin() {
+  const pessoas = await todasPessoas()
+  const ativos = (papel) => pessoas.filter((p) => p.papel === papel && p.ativo).length
+  return { personais: ativos('personal'), alunos: ativos('aluno'), semPersonal: pessoas.filter(semPersonal).length }
+}
+export const listarPessoas = async ({ papel, busca, semVinculo } = {}) => (await todasPessoas())
+  .filter((p) => (!papel || p.papel === papel) && contem(`${p.nome} ${p.email}`, busca) && (!semVinculo || semPersonal(p))).sort(porNome)
+export const trocarVinculo = (alunoId, personalId) => agir('trocar_vinculo', { p_aluno: alunoId, p_personal: personalId || null })
